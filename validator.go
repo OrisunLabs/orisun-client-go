@@ -95,14 +95,6 @@ func (v *RequestValidator) validateEventToSave(event *eventstore.EventToSave, in
 			AddContext("boundary", boundary)
 	}
 
-	// Validate eventId
-	if strings.TrimSpace(event.EventId) == "" {
-		return NewOrisunException(fmt.Sprintf("Event at index %d is missing eventId", index)).
-			AddContext("operation", operation).
-			AddContext("eventIndex", index).
-			AddContext("boundary", boundary)
-	}
-
 	// Validate eventType
 	if strings.TrimSpace(event.EventType) == "" {
 		return NewOrisunException(fmt.Sprintf("Event at index %d is missing eventType", index)).

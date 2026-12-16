@@ -68,12 +68,10 @@ func TestClientIntegration_SaveAndGetEvents(t *testing.T) {
 
 	// Save an event
 	saveRequest := &eventstore.SaveEventsV2Request{
-		Boundary: "orisun_test_1", Consistency: []*eventstore.ConsistencyObservation{{Position: &eventstore.ExpectedPosition{
-			TransactionId: -1,
-			GlobalId:      -1,
-		}}}, Events: []*eventstore.EventToSave{
+		Boundary: "orisun_test_1",
+		// Unconditional write: this test exercises the save round trip, not CCC.
+		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "integration-test-001",
 				EventType: "TestEvent",
 				Data:      "{\"message\": \"Integration test event\"}",
 				Metadata:  "{\"source\": \"integration-test\"}",
@@ -94,7 +92,15 @@ func TestClientIntegration_SaveAndGetEvents(t *testing.T) {
 	response, err := client.GetEvents(ctx, getRequest)
 	require.NoError(t, err, "GetEvents should succeed")
 	assert.NotEmpty(t, response.Events, "Should return at least one event")
-	assert.Equal(t, "integration-test-001", response.Events[0].EventId)
+	var saved *eventstore.Event
+	for _, event := range response.Events {
+		if event.WriteId == result.WriteId {
+			saved = event
+			break
+		}
+	}
+	require.NotNil(t, saved, "Should return the saved event")
+	assert.Equal(t, "TestEvent", saved.EventType)
 }
 
 func TestClientIntegration_Subscribe(t *testing.T) {
@@ -129,8 +135,8 @@ func TestClientIntegration_Subscribe(t *testing.T) {
 		Boundary:       "orisun_test_1",
 		SubscriberName: "integration-test-subscriber",
 		AfterPosition: &eventstore.Position{
-			TransactionId: -1,
-			GlobalId:      -1,
+			CommitPosition:  -1,
+			PreparePosition: -1,
 		},
 	}
 

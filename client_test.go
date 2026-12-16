@@ -367,12 +367,10 @@ func TestEventSubscription(t *testing.T) {
 	mockStream := &mockEventStream{
 		events: []*eventstore.Event{
 			{
-				EventId:   "test-1",
 				EventType: "TestEvent",
 				Data:      "test data 1",
 			},
 			{
-				EventId:   "test-2",
 				EventType: "TestEvent",
 				Data:      "test data 2",
 			},
@@ -388,8 +386,8 @@ func TestEventSubscription(t *testing.T) {
 
 	// Test that events were received
 	assert.Equal(t, 2, len(receivedEvents))
-	assert.Equal(t, "test-1", receivedEvents[0].EventId)
-	assert.Equal(t, "test-2", receivedEvents[1].EventId)
+	assert.Equal(t, "test data 1", receivedEvents[0].Data)
+	assert.Equal(t, "test data 2", receivedEvents[1].Data)
 
 	// Test closing subscription
 	closeErr := subscription.Close()
@@ -408,12 +406,11 @@ func TestClient_SaveEvents(t *testing.T) {
 	require.NotNil(t, client)
 	defer client.Close()
 
-	// Test with valid request. Event IDs are application-defined strings.
+	// Test with valid request.
 	request := &eventstore.SaveEventsRequest{
 		Boundary: "test-boundary",
 		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "test-1",
 				EventType: "TestEvent",
 				Data:      "test data 1",
 			},
@@ -476,7 +473,6 @@ func TestClient_SaveEventsV2(t *testing.T) {
 	request := &eventstore.SaveEventsV2Request{
 		Boundary: "test-boundary",
 		Events: []*eventstore.EventToSave{{
-			EventId:   "test-1",
 			EventType: "TestEvent",
 			Data:      "{}",
 		}},
@@ -504,7 +500,6 @@ func TestClient_SaveEventsV2_Validation(t *testing.T) {
 	request := &eventstore.SaveEventsV2Request{
 		Boundary: "test-boundary",
 		Events: []*eventstore.EventToSave{{
-			EventId:   "test-1",
 			EventType: "TestEvent",
 			Data:      "{}",
 		}},
@@ -711,8 +706,8 @@ func TestClient_SubscribeToEvents_Validation(t *testing.T) {
 	assert.Contains(t, err.Error(), "Subscriber name is required")
 }
 
-// Test error handling scenarios
-func TestClient_SaveEvents_EventIDIsApplicationDefined(t *testing.T) {
+// A valid event passes client validation and fails only at the transport.
+func TestClient_SaveEventsV2_ValidEventReachesTransport(t *testing.T) {
 	builder := NewClientBuilder()
 	client, err := builder.WithHost("localhost").Build()
 
@@ -724,7 +719,6 @@ func TestClient_SaveEvents_EventIDIsApplicationDefined(t *testing.T) {
 		Boundary: "test-boundary",
 		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "invalid-uuid",
 				EventType: "TestEvent",
 				Data:      "test data 1",
 			},

@@ -55,7 +55,7 @@ func TestWriteContextRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, proto.Equal(want, got))
 	saved, err := client.SaveEventsV2(t.Context(), &eventstore.SaveEventsV2Request{Boundary: "orders", Consistency: got.Consistency,
-		Events: []*eventstore.EventToSave{{EventId: "e1", EventType: "Created", Data: `{}`}},
+		Events: []*eventstore.EventToSave{{EventType: "Created", Data: `{}`}},
 	})
 	require.NoError(t, err)
 	require.Equal(t, want.WriteId, saved.WriteId)
@@ -84,7 +84,7 @@ func TestSingleQuerySaveUsesCanonicalRPC(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	client := &OrisunClient{conn: conn, client: eventstore.NewEventStoreClient(conn), logger: NewDefaultLogger(ERROR)}
-	saved, err := client.SaveEvents(t.Context(), &eventstore.SaveEventsRequest{Boundary: "orders", Events: []*eventstore.EventToSave{{EventId: "one", EventType: "Created", Data: `{}`}}, Query: &eventstore.SaveQuery{SubsetQuery: query}})
+	saved, err := client.SaveEvents(t.Context(), &eventstore.SaveEventsRequest{Boundary: "orders", Events: []*eventstore.EventToSave{{EventType: "Created", Data: `{}`}}, Query: &eventstore.SaveQuery{SubsetQuery: query}})
 	require.NoError(t, err)
 	require.Equal(t, want.WriteId, saved.WriteId)
 	require.EqualValues(t, -1, saved.LogPosition.CommitPosition)

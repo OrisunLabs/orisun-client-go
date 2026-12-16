@@ -66,7 +66,6 @@ func save(ctx context.Context, client *orisun.Client) error {
 		},
 		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "order-001",
 				EventType: "OrderPlaced",
 				Data:      `{"customer_id":"c-1","amount":45}`,
 				Metadata:  `{"source":"checkout"}`,
@@ -160,7 +159,7 @@ if err != nil {
 defer sub.Close()
 ```
 
-Subscriptions catch up from durable storage and then switch to live delivery. Delivery is at least once, so consumers should deduplicate by `event_id` or idempotent writes.
+Subscriptions catch up from durable storage and then switch to live delivery. Delivery is at least once, so consumers should deduplicate by event position (`commit_position`, `prepare_position`) or use idempotent writes.
 
 ## Options
 
