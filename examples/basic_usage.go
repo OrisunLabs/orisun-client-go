@@ -66,15 +66,13 @@ func main() {
 
 	events := []*eventstore.EventToSave{
 		{
-			EventId:   "user-12345-login",
 			EventType: "UserLoggedIn",
 			Data:      string(eventJson),
 			Metadata:  `{"source": "web-app"}`,
 		},
 		{
-			EventId:   "user-12345-dashboard-view",
 			EventType: "UserAction",
-			Data:      `{"page": "/dashboard", "action": "view"}`,
+			Data:      `{"userId": "12345", "page": "/dashboard", "action": "view"}`,
 			Metadata:  `{"source": "web-app"}`,
 		},
 	}
@@ -108,7 +106,7 @@ func main() {
 	} else {
 		fmt.Printf("Retrieved %d events\n", len(eventsResponse.Events))
 		for i, event := range eventsResponse.Events {
-			fmt.Printf("Event %d: %s - %s\n", i+1, event.EventId, event.EventType)
+			fmt.Printf("Event %d: %s at %d/%d\n", i+1, event.EventType, event.GetPosition().GetCommitPosition(), event.GetPosition().GetPreparePosition())
 		}
 	}
 
@@ -120,7 +118,7 @@ func main() {
 	// Create event handler
 	eventHandler := orisun.NewSimpleEventHandler().
 		WithOnEvent(func(event *eventstore.Event) error {
-			fmt.Printf("Received event: %s - %s\n", event.EventId, event.EventType)
+			fmt.Printf("Received event: %s at %d/%d\n", event.EventType, event.GetPosition().GetCommitPosition(), event.GetPosition().GetPreparePosition())
 			return nil
 		}).
 		WithOnError(func(err error) {
