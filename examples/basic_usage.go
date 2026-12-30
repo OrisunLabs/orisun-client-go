@@ -17,7 +17,6 @@ import (
 func main() {
 	client, err := orisun.New(
 		"localhost:5005",
-		orisun.WithCredentials("admin", "changeit"),
 		orisun.WithDefaultTimeout(30*time.Second),
 		orisun.WithInsecure(),
 	)

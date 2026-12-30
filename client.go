@@ -13,7 +13,6 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	eventstore "github.com/oexza/orisun-client-go/eventstore"
@@ -36,9 +35,6 @@ type OrisunClient struct {
 	adminClient    eventstore.AdminClient
 	defaultTimeout time.Duration
 	logger         Logger
-	tokenCache     *TokenCache
-	username       string
-	password       string
 	mu             sync.RWMutex
 	closed         bool
 	ownsConn       bool
@@ -50,8 +46,6 @@ type ClientBuilder struct {
 	timeoutSeconds              int
 	useTLS                      bool
 	loadBalancingPolicy         string
-	username                    string
-	password                    string
 	logger                      Logger
 	logLevel                    LogLevel
 	useDnsResolver              bool
@@ -64,7 +58,6 @@ type ClientBuilder struct {
 	channel                     *grpc.ClientConn
 	transportCredentials        credentials.TransportCredentials
 	dialOptions                 []grpc.DialOption
-	tokenCache                  *TokenCache
 	maxReceiveMessageSize       int
 	maxSendMessageSize          int
 	flowControlWindow           int
@@ -192,13 +185,6 @@ func (b *ClientBuilder) WithChannel(channel *grpc.ClientConn) *ClientBuilder {
 	return b
 }
 
-// WithBasicAuth sets the basic authentication credentials
-func (b *ClientBuilder) WithBasicAuth(username, password string) *ClientBuilder {
-	b.username = username
-	b.password = password
-	return b
-}
-
 // WithLogger sets the logger
 func (b *ClientBuilder) WithLogger(logger Logger) *ClientBuilder {
 	b.logger = logger
@@ -263,10 +249,6 @@ func (b *ClientBuilder) Build() (*OrisunClient, error) {
 	} else {
 		clientLogger = b.logger
 	}
-
-	// Initialize token cache
-	clientTokenCache := NewTokenCache(clientLogger)
-	b.tokenCache = clientTokenCache
 
 	var conn *grpc.ClientConn
 	var err error
@@ -343,9 +325,6 @@ func (b *ClientBuilder) Build() (*OrisunClient, error) {
 		adminClient:    eventstore.NewAdminClient(conn),
 		defaultTimeout: time.Duration(b.timeoutSeconds) * time.Second,
 		logger:         clientLogger,
-		tokenCache:     clientTokenCache,
-		username:       b.username,
-		password:       b.password,
 		closed:         false,
 		ownsConn:       ownsConn,
 	}
@@ -388,79 +367,9 @@ func (b *ClientBuilder) createChannel(target string) (*grpc.ClientConn, error) {
 		})))
 	}
 
-	// Add authentication interceptor if credentials are provided
-	if b.username != "" && b.password != "" {
-		basicAuth := CreateBasicAuthCredentials(b.username, b.password)
-		opts = append(opts, grpc.WithUnaryInterceptor(b.createAuthInterceptor(basicAuth)))
-		opts = append(opts, grpc.WithStreamInterceptor(b.createStreamAuthInterceptor(basicAuth)))
-	}
-
 	opts = append(opts, b.dialOptions...)
 
 	return grpc.Dial(target, opts...)
-}
-
-// createAuthInterceptor creates a unary interceptor for authentication
-func (b *ClientBuilder) createAuthInterceptor(basicAuth string) grpc.UnaryClientInterceptor {
-	tokenCache := b.tokenCache
-	if tokenCache == nil {
-		tokenCache = NewTokenCache(b.logger)
-	}
-
-	return func(ctx context.Context, method string, req, reply interface{}, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		// Add authentication metadata
-		md := tokenCache.CreateAuthMetadata(basicAuth)
-		if existing, ok := metadata.FromOutgoingContext(ctx); ok {
-			md = metadata.Join(existing, md)
-		}
-		ctx = metadata.NewOutgoingContext(ctx, md)
-
-		// Create a trailer-only context to extract response headers
-		var responseMD metadata.MD
-
-		// Add options to capture response headers and trailers
-		opts = append(opts, grpc.Header(&responseMD))
-		// Call the invoker with a custom option to capture trailers
-		err := invoker(ctx, method, req, reply, cc, opts...)
-
-		// Extract and cache token from response metadata
-		if responseMD != nil {
-			b.logger.Debug("Extracting token from response metadata")
-			tokenCache.ExtractAndCacheToken(responseMD)
-		}
-
-		return err
-	}
-}
-
-// createStreamAuthInterceptor creates a stream interceptor for authentication
-func (b *ClientBuilder) createStreamAuthInterceptor(basicAuth string) grpc.StreamClientInterceptor {
-	tokenCache := b.tokenCache
-	if tokenCache == nil {
-		tokenCache = NewTokenCache(b.logger)
-	}
-
-	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-		// Add authentication metadata
-		md := tokenCache.CreateAuthMetadata(basicAuth)
-		if existing, ok := metadata.FromOutgoingContext(ctx); ok {
-			md = metadata.Join(existing, md)
-		}
-		ctx = metadata.NewOutgoingContext(ctx, md)
-
-		// Create the stream with trailer capture
-		stream, err := streamer(ctx, desc, cc, method, opts...)
-
-		// Set up a function to extract tokens from trailers when available
-		if stream != nil {
-			// Note: In gRPC-Go, trailer extraction is handled differently
-			// We'll need to use stream-specific methods to access trailers
-			// This is a simplified approach - in production, you might need
-			// to implement custom stream wrapping to properly intercept trailers
-		}
-
-		return stream, err
-	}
 }
 
 // createTargetString creates a target string from server addresses
@@ -809,143 +718,6 @@ func (c *OrisunClient) GetBoundary(ctx context.Context, request *eventstore.GetB
 	if err != nil {
 		return nil, c.handleAdminException(err, "getBoundary")
 	}
-	return response, nil
-}
-
-// CreateUser creates a new user
-func (c *OrisunClient) CreateUser(ctx context.Context, request *eventstore.CreateUserRequest) (*eventstore.CreateUserResponse, error) {
-	// Validate request
-	validator := NewRequestValidator()
-	if err := validator.ValidateCreateUserRequest(request); err != nil {
-		return nil, err
-	}
-
-	c.logger.Debug("Creating user with username: '{}'", request.Username)
-
-	// Make the gRPC call
-	response, err := c.adminClient.CreateUser(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "createUser")
-	}
-
-	c.logger.Info("Successfully created user with username: '{}'", request.Username)
-	return response, nil
-}
-
-// DeleteUser deletes a user
-func (c *OrisunClient) DeleteUser(ctx context.Context, request *eventstore.DeleteUserRequest) (*eventstore.DeleteUserResponse, error) {
-	// Validate request
-	validator := NewRequestValidator()
-	if err := validator.ValidateDeleteUserRequest(request); err != nil {
-		return nil, err
-	}
-
-	c.logger.Debug("Deleting user with ID: '{}'", request.UserId)
-
-	// Make the gRPC call
-	response, err := c.adminClient.DeleteUser(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "deleteUser")
-	}
-
-	c.logger.Info("Successfully deleted user with ID: '{}'", request.UserId)
-	return response, nil
-}
-
-// ChangePassword changes a user's password
-func (c *OrisunClient) ChangePassword(ctx context.Context, request *eventstore.ChangePasswordRequest) (*eventstore.ChangePasswordResponse, error) {
-	// Validate request
-	validator := NewRequestValidator()
-	if err := validator.ValidateChangePasswordRequest(request); err != nil {
-		return nil, err
-	}
-
-	c.logger.Debug("Changing password for user ID: '{}'", request.UserId)
-
-	// Make the gRPC call
-	response, err := c.adminClient.ChangePassword(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "changePassword")
-	}
-
-	c.logger.Info("Successfully changed password for user ID: '{}'", request.UserId)
-	return response, nil
-}
-
-// SetUserBoundaryPermissions replaces one user's permissions for a boundary.
-func (c *OrisunClient) SetUserBoundaryPermissions(
-	ctx context.Context,
-	request *eventstore.SetUserBoundaryPermissionsRequest,
-) (*eventstore.SetUserBoundaryPermissionsResponse, error) {
-	validator := NewRequestValidator()
-	if err := validator.ValidateSetUserBoundaryPermissionsRequest(request); err != nil {
-		return nil, err
-	}
-
-	response, err := c.adminClient.SetUserBoundaryPermissions(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "setUserBoundaryPermissions")
-	}
-	return response, nil
-}
-
-// ListUsers lists all users
-func (c *OrisunClient) ListUsers(ctx context.Context, request *eventstore.ListUsersRequest) (*eventstore.ListUsersResponse, error) {
-	// Validate request
-	validator := NewRequestValidator()
-	if err := validator.ValidateListUsersRequest(request); err != nil {
-		return nil, err
-	}
-
-	c.logger.Debug("Listing users")
-
-	// Make the gRPC call
-	response, err := c.adminClient.ListUsers(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "listUsers")
-	}
-
-	c.logger.Debug("Successfully retrieved {} users", len(response.Users))
-	return response, nil
-}
-
-// ValidateCredentials validates user credentials
-func (c *OrisunClient) ValidateCredentials(ctx context.Context, request *eventstore.ValidateCredentialsRequest) (*eventstore.ValidateCredentialsResponse, error) {
-	// Validate request
-	validator := NewRequestValidator()
-	if err := validator.ValidateValidateCredentialsRequest(request); err != nil {
-		return nil, err
-	}
-
-	c.logger.Debug("Validating credentials for username: '{}'", request.Username)
-
-	// Make the gRPC call
-	response, err := c.adminClient.ValidateCredentials(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "validateCredentials")
-	}
-
-	c.logger.Debug("Successfully validated credentials for username: '{}'", request.Username)
-	return response, nil
-}
-
-// GetUserCount gets the total number of users
-func (c *OrisunClient) GetUserCount(ctx context.Context, request *eventstore.GetUserCountRequest) (*eventstore.GetUserCountResponse, error) {
-	// Validate request
-	validator := NewRequestValidator()
-	if err := validator.ValidateGetUserCountRequest(request); err != nil {
-		return nil, err
-	}
-
-	c.logger.Debug("Getting user count")
-
-	// Make the gRPC call
-	response, err := c.adminClient.GetUserCount(ctx, request)
-	if err != nil {
-		return nil, c.handleAdminException(err, "getUserCount")
-	}
-
-	c.logger.Debug("Successfully retrieved user count: {}", response.Count)
 	return response, nil
 }
 

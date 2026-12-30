@@ -24,13 +24,6 @@ func New(target string, opts ...Option) (*Client, error) {
 	return builder.Build()
 }
 
-// WithCredentials configures HTTP Basic credentials.
-func WithCredentials(username, password string) Option {
-	return func(builder *ClientBuilder) {
-		builder.WithBasicAuth(username, password)
-	}
-}
-
 // WithDefaultTimeout configures the client's default timeout metadata.
 func WithDefaultTimeout(timeout time.Duration) Option {
 	return func(builder *ClientBuilder) {

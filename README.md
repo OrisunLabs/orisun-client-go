@@ -26,7 +26,6 @@ import (
 func main() {
 	client, err := orisun.New(
 		"localhost:5005",
-		orisun.WithCredentials("admin", "changeit"),
 		orisun.WithDefaultTimeout(30*time.Second),
 		orisun.WithInsecure(),
 	)
@@ -166,7 +165,6 @@ Subscriptions catch up from durable storage and then switch to live delivery. De
 ```go
 client, err := orisun.New(
 	"localhost:5005",
-	orisun.WithCredentials("admin", "changeit"),
 	orisun.WithDefaultTimeout(30*time.Second),
 	orisun.WithLogLevel(orisun.INFO),
 	orisun.WithMaxReceiveMessageSize(100*1024*1024),
@@ -178,7 +176,6 @@ client, err := orisun.New(
 
 Available options:
 
-- `WithCredentials(username, password)` sends Basic auth until the server returns an auth token; the client reuses that token on later calls.
 - `WithDefaultTimeout(duration)` records the default timeout used by helper code.
 - `WithLogger(logger)` sets a custom logger.
 - `WithLogLevel(level)` configures the default logger.
@@ -188,6 +185,10 @@ Available options:
 - `WithMaxReceiveMessageSize(bytes)` overrides the maximum inbound gRPC message size. The default is 100 MB.
 - `WithMaxSendMessageSize(bytes)` overrides the maximum outbound gRPC message size. The default is 100 MB.
 - `WithFlowControlWindow(bytes)` overrides the HTTP/2 stream and connection flow-control window. The default is 1 MB.
+
+The Orisun server has no users and does not authenticate requests. Restrict access
+with the network or with mutual TLS, passing the client certificate through
+`WithTransportCredentials`.
 
 The older `NewClientBuilder` API remains available for compatibility, but new code should prefer `New` with options.
 
@@ -231,7 +232,7 @@ rejected with gRPC `ALREADY_EXISTS`.
 
 ## High-Throughput Writes
 
-Use one client per target and reuse it. The client caches Orisun auth tokens after the first authenticated response, so hot `SaveEvents` calls should use the cached token path rather than repeatedly sending Basic credentials.
+Use one client per target and reuse it.
 
 For burst imports or very high write volume, keep roughly 512-1024 `SaveEvents` calls in flight instead of launching an unbounded number of goroutines. The server can process large bursts, but flooding one HTTP/2 connection with every pending write at once adds client-side scheduling and stream overhead.
 

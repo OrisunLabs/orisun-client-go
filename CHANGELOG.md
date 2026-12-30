@@ -4,6 +4,13 @@ All notable changes to the Orisun Go client will be documented in this file.
 
 ## Unreleased
 
+- **Breaking:** removed `WithCredentials`, `ClientBuilder.WithBasicAuth`,
+  `TokenCache`, and `CreateBasicAuthCredentials`. The server no longer
+  authenticates requests; use network controls or mutual TLS through
+  `WithTransportCredentials`.
+- **Breaking:** removed `CreateUser`, `DeleteUser`, `ChangePassword`,
+  `SetUserBoundaryPermissions`, `ListUsers`, `ValidateCredentials`, and
+  `GetUserCount`, along with their request validators and protobuf messages.
 - Added `GetServerInfo` for build, backend, node identity, and capability
   discovery.
 - Added `ListIndexes` and `GetIndex` for inspecting managed index definitions

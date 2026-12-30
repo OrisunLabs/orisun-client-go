@@ -19,7 +19,6 @@ func TestClientIntegration_Ping(t *testing.T) {
 	builder := NewClientBuilder()
 	client, err := builder.
 		WithServer("127.0.0.1", 5005).
-		WithBasicAuth("admin", "changeit").
 		Build()
 
 	require.NoError(t, err)
@@ -37,7 +36,6 @@ func TestClientIntegration_HealthCheck(t *testing.T) {
 	builder := NewClientBuilder()
 	client, err := builder.
 		WithServer("127.0.0.1", 5005).
-		WithBasicAuth("admin", "changeit").
 		Build()
 
 	require.NoError(t, err)
@@ -56,7 +54,6 @@ func TestClientIntegration_SaveAndGetEvents(t *testing.T) {
 	builder := NewClientBuilder()
 	client, err := builder.
 		WithServer("127.0.0.1", 5005).
-		WithBasicAuth("admin", "changeit").
 		Build()
 
 	require.NoError(t, err)
@@ -107,7 +104,6 @@ func TestClientIntegration_Subscribe(t *testing.T) {
 	builder := NewClientBuilder()
 	client, err := builder.
 		WithServer("127.0.0.1", 5005).
-		WithBasicAuth("admin", "changeit").
 		Build()
 
 	require.NoError(t, err)
