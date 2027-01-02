@@ -101,26 +101,9 @@ func TestClientOptions_TransportTuningOverrides(t *testing.T) {
 	assert.Equal(t, 2*1024*1024, builder.flowControlWindow)
 }
 
-func TestClientBuilder_WithBasicAuth(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.
-		WithHost("localhost").
-		WithBasicAuth("username", "password").
-		Build()
-
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Note: We can't easily test the auth without actual gRPC calls
-	// but we can verify the client was created successfully
-	assert.False(t, client.IsClosed())
-}
-
 func TestNewClient(t *testing.T) {
 	client, err := New(
 		"localhost:5005",
-		WithCredentials("username", "password"),
 		WithDefaultTimeout(45*time.Second),
 		WithInsecure(),
 	)
@@ -242,32 +225,6 @@ func TestOptimisticConcurrencyException(t *testing.T) {
 	assert.Equal(t, expectedMsg, err.Error())
 }
 
-func TestTokenCache(t *testing.T) {
-	logger := NewNoOpLogger()
-	cache := NewTokenCache(logger)
-
-	assert.False(t, cache.HasToken())
-	assert.Equal(t, "", cache.GetCachedToken())
-
-	cache.CacheToken("test-token")
-	assert.True(t, cache.HasToken())
-	assert.Equal(t, "test-token", cache.GetCachedToken())
-
-	cache.ClearToken()
-	assert.False(t, cache.HasToken())
-	assert.Equal(t, "", cache.GetCachedToken())
-}
-
-func TestCreateBasicAuthCredentials(t *testing.T) {
-	creds := CreateBasicAuthCredentials("user", "pass")
-	assert.NotEmpty(t, creds)
-	assert.True(t, len(creds) > 6) // Basic + base64 encoded "user:pass"
-	assert.Contains(t, creds, "Basic ")
-
-	emptyCreds := CreateBasicAuthCredentials("", "")
-	assert.Equal(t, "", emptyCreds)
-}
-
 func TestRetryHelper(t *testing.T) {
 	config := DefaultRetryConfig()
 	config.MaxRetries = 2
@@ -338,6 +295,11 @@ func TestExtractVersionNumbers(t *testing.T) {
 	assert.Equal(t, int64(5), expected)
 	assert.Equal(t, int64(7), actual)
 
+	expected, actual, err = ExtractVersionNumbers("Expected (-1, -1), Actual (7, 8)")
+	assert.NoError(t, err)
+	assert.Equal(t, int64(-1), expected)
+	assert.Equal(t, int64(7), actual)
+
 	_, _, err = ExtractVersionNumbers("No version info")
 	assert.Error(t, err)
 }
@@ -367,12 +329,10 @@ func TestEventSubscription(t *testing.T) {
 	mockStream := &mockEventStream{
 		events: []*eventstore.Event{
 			{
-				EventId:   "test-1",
 				EventType: "TestEvent",
 				Data:      "test data 1",
 			},
 			{
-				EventId:   "test-2",
 				EventType: "TestEvent",
 				Data:      "test data 2",
 			},
@@ -388,8 +348,8 @@ func TestEventSubscription(t *testing.T) {
 
 	// Test that events were received
 	assert.Equal(t, 2, len(receivedEvents))
-	assert.Equal(t, "test-1", receivedEvents[0].EventId)
-	assert.Equal(t, "test-2", receivedEvents[1].EventId)
+	assert.Equal(t, "test data 1", receivedEvents[0].Data)
+	assert.Equal(t, "test data 2", receivedEvents[1].Data)
 
 	// Test closing subscription
 	closeErr := subscription.Close()
@@ -408,12 +368,11 @@ func TestClient_SaveEvents(t *testing.T) {
 	require.NotNil(t, client)
 	defer client.Close()
 
-	// Test with valid request. Event IDs are application-defined strings.
+	// Test with valid request.
 	request := &eventstore.SaveEventsRequest{
 		Boundary: "test-boundary",
 		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "test-1",
 				EventType: "TestEvent",
 				Data:      "test data 1",
 			},
@@ -465,6 +424,58 @@ func TestClient_SaveEvents_Validation(t *testing.T) {
 	_, err = client.SaveEvents(context.Background(), request)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "At least one event is required")
+}
+
+func TestClient_SaveEventsV2(t *testing.T) {
+	builder := NewClientBuilder()
+	client, err := builder.WithHost("localhost").Build()
+	require.NoError(t, err)
+	defer client.Close()
+
+	request := &eventstore.SaveEventsV2Request{
+		Boundary: "test-boundary",
+		Events: []*eventstore.EventToSave{{
+			EventType: "TestEvent",
+			Data:      "{}",
+		}},
+		Consistency: []*eventstore.ConsistencyObservation{{
+			Query:    &eventstore.Query{Criteria: []*eventstore.Criterion{{Tags: []*eventstore.Tag{{Key: "orderId", Value: "order-1"}}}}},
+			Position: &eventstore.Position{CommitPosition: -1, PreparePosition: -1},
+		}},
+	}
+
+	_, err = client.SaveEventsV2(context.Background(), request)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "Failed to save events")
+	assert.Contains(t, err.Error(), "operation=saveEventsV2")
+}
+
+func TestClient_SaveEventsV2_Validation(t *testing.T) {
+	validator := NewRequestValidator()
+
+	err := validator.ValidateSaveEventsV2Request(nil)
+	assert.ErrorContains(t, err, "SaveEventsV2Request cannot be nil")
+
+	err = validator.ValidateSaveEventsV2Request(&eventstore.SaveEventsV2Request{})
+	assert.ErrorContains(t, err, "Boundary is required")
+
+	request := &eventstore.SaveEventsV2Request{
+		Boundary: "test-boundary",
+		Events: []*eventstore.EventToSave{{
+			EventType: "TestEvent",
+			Data:      "{}",
+		}},
+		Consistency: []*eventstore.ConsistencyObservation{{}},
+	}
+	err = validator.ValidateSaveEventsV2Request(request)
+	assert.ErrorContains(t, err, "must include query and position")
+
+	request.Consistency[0] = &eventstore.ConsistencyObservation{
+		Query:    &eventstore.Query{},
+		Position: &eventstore.Position{CommitPosition: -1, PreparePosition: -1},
+	}
+	err = validator.ValidateSaveEventsV2Request(request)
+	assert.ErrorContains(t, err, "must include at least one criterion")
 }
 
 // Test GetEvents method
@@ -657,8 +668,8 @@ func TestClient_SubscribeToEvents_Validation(t *testing.T) {
 	assert.Contains(t, err.Error(), "Subscriber name is required")
 }
 
-// Test error handling scenarios
-func TestClient_SaveEvents_EventIDIsApplicationDefined(t *testing.T) {
+// A valid event passes client validation and fails only at the transport.
+func TestClient_SaveEventsV2_ValidEventReachesTransport(t *testing.T) {
 	builder := NewClientBuilder()
 	client, err := builder.WithHost("localhost").Build()
 
@@ -666,18 +677,17 @@ func TestClient_SaveEvents_EventIDIsApplicationDefined(t *testing.T) {
 	require.NotNil(t, client)
 	defer client.Close()
 
-	request := &eventstore.SaveEventsRequest{
+	request := &eventstore.SaveEventsV2Request{
 		Boundary: "test-boundary",
 		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "invalid-uuid",
 				EventType: "TestEvent",
 				Data:      "test data 1",
 			},
 		},
 	}
 
-	_, err = client.SaveEvents(context.Background(), request)
+	_, err = client.SaveEventsV2(context.Background(), request)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "Failed to save events")
 }
@@ -702,41 +712,6 @@ func TestClient_EdgeCases(t *testing.T) {
 		assert.NotNil(t, client)
 		defer client.Close()
 	}
-}
-
-// Test authentication scenarios
-func TestClient_Authentication(t *testing.T) {
-	// Test with empty credentials
-	creds := CreateBasicAuthCredentials("", "")
-	assert.Equal(t, "", creds)
-
-	// Test with valid credentials
-	creds = CreateBasicAuthCredentials("user", "pass")
-	assert.NotEmpty(t, creds)
-	assert.Contains(t, creds, "Basic ")
-	assert.True(t, len(creds) > 6)
-}
-
-// Test token caching scenarios
-func TestClient_TokenCaching(t *testing.T) {
-	logger := NewNoOpLogger()
-	cache := NewTokenCache(logger)
-
-	// Test caching empty token
-	cache.CacheToken("")
-	assert.False(t, cache.HasToken())
-	assert.Equal(t, "", cache.GetCachedToken())
-
-	// Test caching valid token
-	testToken := "test-auth-token"
-	cache.CacheToken(testToken)
-	assert.True(t, cache.HasToken())
-	assert.Equal(t, testToken, cache.GetCachedToken())
-
-	// Test clearing token
-	cache.ClearToken()
-	assert.False(t, cache.HasToken())
-	assert.Equal(t, "", cache.GetCachedToken())
 }
 
 // Mock event stream for testing
@@ -807,47 +782,6 @@ func (m *mockEventStream) Recv() interface{} {
 	return event
 }
 
-// Test CreateUser validation
-func TestClient_CreateUser_Validation(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.WithHost("localhost").Build()
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Test with nil request
-	_, err = client.CreateUser(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "CreateUserRequest cannot be nil")
-
-	// Test with missing name
-	request := &eventstore.CreateUserRequest{
-		Username: "testuser",
-		Password: "password123",
-	}
-	_, err = client.CreateUser(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Name is required")
-
-	// Test with missing username
-	request = &eventstore.CreateUserRequest{
-		Name:     "Test User",
-		Password: "password123",
-	}
-	_, err = client.CreateUser(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Username is required")
-
-	// Test with missing password
-	request = &eventstore.CreateUserRequest{
-		Name:     "Test User",
-		Username: "testuser",
-	}
-	_, err = client.CreateUser(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Password is required")
-}
-
 func TestClient_BoundaryManagement_Validation(t *testing.T) {
 	client, err := NewClientBuilder().WithHost("localhost").Build()
 	require.NoError(t, err)
@@ -862,9 +796,8 @@ func TestClient_BoundaryManagement_Validation(t *testing.T) {
 	require.ErrorContains(t, err, "Boundary placement is required")
 
 	_, err = client.CreateBoundary(context.Background(), &eventstore.CreateBoundaryRequest{
-		Name:                 "orders",
-		Placement:            &eventstore.BoundaryPlacementInput{Backend: "postgres"},
-		ExistedBeforeCatalog: true,
+		Name:      "orders",
+		Placement: &eventstore.BoundaryPlacementInput{Backend: "postgres"},
 	})
 	require.ErrorContains(t, err, "Boundary placement namespace is required")
 
@@ -873,137 +806,6 @@ func TestClient_BoundaryManagement_Validation(t *testing.T) {
 
 	_, err = client.GetBoundary(context.Background(), &eventstore.GetBoundaryRequest{})
 	require.ErrorContains(t, err, "Boundary name is required")
-}
-
-// Test DeleteUser validation
-func TestClient_DeleteUser_Validation(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.WithHost("localhost").Build()
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Test with nil request
-	_, err = client.DeleteUser(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "DeleteUserRequest cannot be nil")
-
-	// Test with missing user_id
-	request := &eventstore.DeleteUserRequest{}
-	_, err = client.DeleteUser(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "User ID is required")
-}
-
-// Test ChangePassword validation
-func TestClient_ChangePassword_Validation(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.WithHost("localhost").Build()
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Test with nil request
-	_, err = client.ChangePassword(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "ChangePasswordRequest cannot be nil")
-
-	// Test with missing user_id
-	request := &eventstore.ChangePasswordRequest{
-		CurrentPassword: "oldpass",
-		NewPassword:     "newpass",
-	}
-	_, err = client.ChangePassword(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "User ID is required")
-
-	// Test with missing current password
-	request = &eventstore.ChangePasswordRequest{
-		UserId:      "user123",
-		NewPassword: "newpass",
-	}
-	_, err = client.ChangePassword(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Current password is required")
-
-	// Test with missing new password
-	request = &eventstore.ChangePasswordRequest{
-		UserId:          "user123",
-		CurrentPassword: "oldpass",
-	}
-	_, err = client.ChangePassword(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "New password is required")
-}
-
-// Test ListUsers validation
-func TestClient_ListUsers_Validation(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.WithHost("localhost").Build()
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Test with nil request
-	_, err = client.ListUsers(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "ListUsersRequest cannot be nil")
-
-	// Test with valid request (should fail connection but validation passes)
-	request := &eventstore.ListUsersRequest{}
-	_, err = client.ListUsers(context.Background(), request)
-	// Will fail without actual server but validation should pass
-	assert.Error(t, err)
-}
-
-// Test ValidateCredentials validation
-func TestClient_ValidateCredentials_Validation(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.WithHost("localhost").Build()
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Test with nil request
-	_, err = client.ValidateCredentials(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "ValidateCredentialsRequest cannot be nil")
-
-	// Test with missing username
-	request := &eventstore.ValidateCredentialsRequest{
-		Password: "password123",
-	}
-	_, err = client.ValidateCredentials(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Username is required")
-
-	// Test with missing password
-	request = &eventstore.ValidateCredentialsRequest{
-		Username: "testuser",
-	}
-	_, err = client.ValidateCredentials(context.Background(), request)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "Password is required")
-}
-
-// Test GetUserCount validation
-func TestClient_GetUserCount_Validation(t *testing.T) {
-	builder := NewClientBuilder()
-	client, err := builder.WithHost("localhost").Build()
-	require.NoError(t, err)
-	require.NotNil(t, client)
-	defer client.Close()
-
-	// Test with nil request
-	_, err = client.GetUserCount(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "GetUserCountRequest cannot be nil")
-
-	// Test with valid request (should fail connection but validation passes)
-	request := &eventstore.GetUserCountRequest{}
-	_, err = client.GetUserCount(context.Background(), request)
-	// Will fail without actual server but validation should pass
-	assert.Error(t, err)
 }
 
 // Test GetEventCount validation
@@ -1051,110 +853,8 @@ func TestRequestValidator_AdminRequests(t *testing.T) {
 			Placement: &eventstore.BoundaryPlacementInput{
 				Backend: "postgres",
 			},
-			ExistedBeforeCatalog: true,
 		})
 		assert.ErrorContains(t, err, "namespace is required")
 	})
 
-	// Test CreateUserRequest validation
-	t.Run("CreateUserRequest", func(t *testing.T) {
-		err := validator.ValidateCreateUserRequest(nil)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "cannot be nil")
-
-		err = validator.ValidateCreateUserRequest(&eventstore.CreateUserRequest{
-			Username: "test",
-			Password: "pass",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Name is required")
-
-		err = validator.ValidateCreateUserRequest(&eventstore.CreateUserRequest{
-			Name:     "Test",
-			Password: "pass",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Username is required")
-
-		err = validator.ValidateCreateUserRequest(&eventstore.CreateUserRequest{
-			Name:     "Test",
-			Username: "test",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Password is required")
-
-		err = validator.ValidateCreateUserRequest(&eventstore.CreateUserRequest{
-			Name:     "Test",
-			Username: "test",
-			Password: "pass",
-		})
-		assert.NoError(t, err)
-	})
-
-	// Test DeleteUserRequest validation
-	t.Run("DeleteUserRequest", func(t *testing.T) {
-		err := validator.ValidateDeleteUserRequest(nil)
-		assert.Error(t, err)
-
-		err = validator.ValidateDeleteUserRequest(&eventstore.DeleteUserRequest{})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "User ID is required")
-
-		err = validator.ValidateDeleteUserRequest(&eventstore.DeleteUserRequest{
-			UserId: "user123",
-		})
-		assert.NoError(t, err)
-	})
-
-	// Test ChangePasswordRequest validation
-	t.Run("ChangePasswordRequest", func(t *testing.T) {
-		err := validator.ValidateChangePasswordRequest(nil)
-		assert.Error(t, err)
-
-		err = validator.ValidateChangePasswordRequest(&eventstore.ChangePasswordRequest{})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "User ID is required")
-
-		err = validator.ValidateChangePasswordRequest(&eventstore.ChangePasswordRequest{
-			UserId: "user123",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Current password is required")
-
-		err = validator.ValidateChangePasswordRequest(&eventstore.ChangePasswordRequest{
-			UserId:          "user123",
-			CurrentPassword: "oldpass",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "New password is required")
-
-		err = validator.ValidateChangePasswordRequest(&eventstore.ChangePasswordRequest{
-			UserId:          "user123",
-			CurrentPassword: "oldpass",
-			NewPassword:     "newpass",
-		})
-		assert.NoError(t, err)
-	})
-
-	// Test ValidateCredentialsRequest validation
-	t.Run("ValidateCredentialsRequest", func(t *testing.T) {
-		err := validator.ValidateValidateCredentialsRequest(nil)
-		assert.Error(t, err)
-
-		err = validator.ValidateValidateCredentialsRequest(&eventstore.ValidateCredentialsRequest{})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Username is required")
-
-		err = validator.ValidateValidateCredentialsRequest(&eventstore.ValidateCredentialsRequest{
-			Username: "testuser",
-		})
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "Password is required")
-
-		err = validator.ValidateValidateCredentialsRequest(&eventstore.ValidateCredentialsRequest{
-			Username: "testuser",
-			Password: "pass",
-		})
-		assert.NoError(t, err)
-	})
 }

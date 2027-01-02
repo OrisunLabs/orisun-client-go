@@ -86,7 +86,7 @@ func (es *EventSubscription) processEvents() {
 		}
 
 		if !es.IsClosed() {
-			es.logger.Debug("Received event from stream: %s", event.EventId)
+			es.logger.Debug("Received event from stream at position %d/%d", event.GetPosition().GetCommitPosition(), event.GetPosition().GetPreparePosition())
 			if handlerErr := es.handler.OnEvent(event); handlerErr != nil {
 				es.logger.Error("Handler error: {}", handlerErr)
 			}

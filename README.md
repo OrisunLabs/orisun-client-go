@@ -26,7 +26,6 @@ import (
 func main() {
 	client, err := orisun.New(
 		"localhost:5005",
-		orisun.WithCredentials("admin", "changeit"),
 		orisun.WithDefaultTimeout(30*time.Second),
 		orisun.WithInsecure(),
 	)
@@ -66,7 +65,6 @@ func save(ctx context.Context, client *orisun.Client) error {
 		},
 		Events: []*eventstore.EventToSave{
 			{
-				EventId:   "order-001",
 				EventType: "OrderPlaced",
 				Data:      `{"customer_id":"c-1","amount":45}`,
 				Metadata:  `{"source":"checkout"}`,
@@ -137,6 +135,35 @@ expectedPosition := resp.ContextPosition
 _ = expectedPosition
 ```
 
+## Query
+
+`Query` reads pages, the latest match of each criterion, or the rows of a view. With `Follow`, it
+delivers new events until `ctx` ends. It needs Orisun v0.19.0 or later.
+
+```go
+err := client.Query(ctx, &eventstore.QueryRequest{
+	Boundary: "bank",
+	Limit:    20,
+	View: &eventstore.ViewRead{
+		Name:    "accounts",
+		OrderBy: []*eventstore.ViewOrder{{Field: "opened_on", Descending: true}},
+	},
+}, func(response *eventstore.QueryResponse) error {
+	if row := response.GetRow(); row != nil {
+		fmt.Println(row.Data)
+	}
+	return nil
+})
+```
+
+An error from the handler stops the query, and `Query` returns it.
+
+`DryRunRule`, `PreviewView`, and `PreviewReaction` show what a definition would do without saving it.
+Set `Limit` to get violations, rows, or requests, and not only their number.
+
+Set `NeedsRule` on an event to have the save refused unless a rule applies to it. Earlier servers
+ignore it, so check that `GetServerInfo` reports `SERVER_CAPABILITY_DEFINITIONS` first.
+
 ## Subscriptions
 
 ```go
@@ -160,14 +187,13 @@ if err != nil {
 defer sub.Close()
 ```
 
-Subscriptions catch up from durable storage and then switch to live delivery. Delivery is at least once, so consumers should deduplicate by `event_id` or idempotent writes.
+Subscriptions catch up from durable storage and then switch to live delivery. Delivery is at least once, so consumers should deduplicate by event position (`commit_position`, `prepare_position`) or use idempotent writes.
 
 ## Options
 
 ```go
 client, err := orisun.New(
 	"localhost:5005",
-	orisun.WithCredentials("admin", "changeit"),
 	orisun.WithDefaultTimeout(30*time.Second),
 	orisun.WithLogLevel(orisun.INFO),
 	orisun.WithMaxReceiveMessageSize(100*1024*1024),
@@ -179,7 +205,6 @@ client, err := orisun.New(
 
 Available options:
 
-- `WithCredentials(username, password)` sends Basic auth until the server returns an auth token; the client reuses that token on later calls.
 - `WithDefaultTimeout(duration)` records the default timeout used by helper code.
 - `WithLogger(logger)` sets a custom logger.
 - `WithLogLevel(level)` configures the default logger.
@@ -189,6 +214,10 @@ Available options:
 - `WithMaxReceiveMessageSize(bytes)` overrides the maximum inbound gRPC message size. The default is 100 MB.
 - `WithMaxSendMessageSize(bytes)` overrides the maximum outbound gRPC message size. The default is 100 MB.
 - `WithFlowControlWindow(bytes)` overrides the HTTP/2 stream and connection flow-control window. The default is 1 MB.
+
+The Orisun server has no users and does not authenticate requests. Restrict access
+with the network or with mutual TLS, passing the client certificate through
+`WithTransportCredentials`.
 
 The older `NewClientBuilder` API remains available for compatibility, but new code should prefer `New` with options.
 
@@ -232,7 +261,7 @@ rejected with gRPC `ALREADY_EXISTS`.
 
 ## High-Throughput Writes
 
-Use one client per target and reuse it. The client caches Orisun auth tokens after the first authenticated response, so hot `SaveEvents` calls should use the cached token path rather than repeatedly sending Basic credentials.
+Use one client per target and reuse it.
 
 For burst imports or very high write volume, keep roughly 512-1024 `SaveEvents` calls in flight instead of launching an unbounded number of goroutines. The server can process large bursts, but flooding one HTTP/2 connection with every pending write at once adds client-side scheduling and stream overhead.
 
@@ -283,11 +312,11 @@ To regenerate protobuf files from the `protos` submodule:
 git submodule update --init --recursive
 protoc -I protos \
   --go_out=eventstore --go_opt=paths=source_relative \
-  '--go_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
-  '--go_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
+  '--go_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
+  '--go_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
   --go-grpc_out=eventstore --go-grpc_opt=paths=source_relative \
-  '--go-grpc_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
-  '--go-grpc_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
+  '--go-grpc_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
+  '--go-grpc_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
   protos/eventstore.proto protos/admin.proto
 ```
 

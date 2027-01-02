@@ -16,50 +16,81 @@ func NewRequestValidator() *RequestValidator {
 	return &RequestValidator{}
 }
 
-// ValidateSaveEventsRequest validates a SaveEventsRequest
+// ValidateSaveEventsRequest validates the single-query client convenience request.
 func (v *RequestValidator) ValidateSaveEventsRequest(request *eventstore.SaveEventsRequest) error {
 	if request == nil {
-		return NewOrisunException("SaveEventsRequest cannot be nil").
-			AddContext("operation", "saveEvents")
+		return NewOrisunException("SaveEventsRequest cannot be nil").AddContext("operation", "saveEvents")
+	}
+	return v.validateSaveRequest(request.Boundary, request.Events, "saveEvents", "SaveEventsRequest")
+}
+
+// ValidateSaveEventsV2Request validates a SaveEventsV2Request.
+func (v *RequestValidator) ValidateSaveEventsV2Request(request *eventstore.SaveEventsV2Request) error {
+	if request == nil {
+		return NewOrisunException("SaveEventsV2Request cannot be nil").
+			AddContext("operation", "saveEventsV2")
 	}
 
-	// Validate boundary
-	if strings.TrimSpace(request.Boundary) == "" {
-		return NewOrisunException("Boundary is required").
-			AddContext("operation", "saveEvents").
-			AddContext("request", "SaveEventsRequest")
+	if err := v.validateSaveRequest(request.Boundary, request.Events, "saveEventsV2", "SaveEventsV2Request"); err != nil {
+		return err
 	}
 
-	// Validate events
-	if len(request.Events) == 0 {
-		return NewOrisunException("At least one event is required").
-			AddContext("operation", "saveEvents").
-			AddContext("boundary", request.Boundary)
-	}
-
-	// Validate each event
-	for i, event := range request.Events {
-		if err := v.validateEventToSave(event, i, request.Boundary); err != nil {
-			return err
+	for observationIndex, observation := range request.Consistency {
+		if observation == nil || observation.Query == nil || observation.Position == nil {
+			return NewOrisunException(fmt.Sprintf("Consistency observation at index %d must include query and position", observationIndex)).
+				AddContext("operation", "saveEventsV2").
+				AddContext("observationIndex", observationIndex).
+				AddContext("boundary", request.Boundary)
+		}
+		if len(observation.Query.Criteria) == 0 {
+			return NewOrisunException(fmt.Sprintf("Consistency observation at index %d must include at least one criterion", observationIndex)).
+				AddContext("operation", "saveEventsV2").
+				AddContext("observationIndex", observationIndex).
+				AddContext("boundary", request.Boundary)
+		}
+		for criterionIndex, criterion := range observation.Query.Criteria {
+			if criterion == nil || len(criterion.Tags) == 0 {
+				return NewOrisunException(fmt.Sprintf("Criterion at index %d in consistency observation %d must include at least one tag", criterionIndex, observationIndex)).
+					AddContext("operation", "saveEventsV2").
+					AddContext("observationIndex", observationIndex).
+					AddContext("criterionIndex", criterionIndex).
+					AddContext("boundary", request.Boundary)
+			}
 		}
 	}
 
 	return nil
 }
 
-// validateEventToSave validates an EventToSave
-func (v *RequestValidator) validateEventToSave(event *eventstore.EventToSave, index int, boundary string) error {
-	if event == nil {
-		return NewOrisunException(fmt.Sprintf("Event at index %d is nil", index)).
-			AddContext("operation", "saveEvents").
-			AddContext("eventIndex", index).
+func (v *RequestValidator) validateSaveRequest(
+	boundary string,
+	events []*eventstore.EventToSave,
+	operation string,
+	requestName string,
+) error {
+	if strings.TrimSpace(boundary) == "" {
+		return NewOrisunException("Boundary is required").
+			AddContext("operation", operation).
+			AddContext("request", requestName)
+	}
+	if len(events) == 0 {
+		return NewOrisunException("At least one event is required").
+			AddContext("operation", operation).
 			AddContext("boundary", boundary)
 	}
+	for i, event := range events {
+		if err := v.validateEventToSave(event, i, boundary, operation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	// Validate eventId
-	if strings.TrimSpace(event.EventId) == "" {
-		return NewOrisunException(fmt.Sprintf("Event at index %d is missing eventId", index)).
-			AddContext("operation", "saveEvents").
+// validateEventToSave validates an EventToSave
+func (v *RequestValidator) validateEventToSave(event *eventstore.EventToSave, index int, boundary, operation string) error {
+	if event == nil {
+		return NewOrisunException(fmt.Sprintf("Event at index %d is nil", index)).
+			AddContext("operation", operation).
 			AddContext("eventIndex", index).
 			AddContext("boundary", boundary)
 	}
@@ -67,7 +98,7 @@ func (v *RequestValidator) validateEventToSave(event *eventstore.EventToSave, in
 	// Validate eventType
 	if strings.TrimSpace(event.EventType) == "" {
 		return NewOrisunException(fmt.Sprintf("Event at index %d is missing eventType", index)).
-			AddContext("operation", "saveEvents").
+			AddContext("operation", operation).
 			AddContext("eventIndex", index).
 			AddContext("boundary", boundary)
 	}
@@ -75,7 +106,7 @@ func (v *RequestValidator) validateEventToSave(event *eventstore.EventToSave, in
 	// Validate data
 	if strings.TrimSpace(event.Data) == "" {
 		return NewOrisunException(fmt.Sprintf("Event at index %d is missing data", index)).
-			AddContext("operation", "saveEvents").
+			AddContext("operation", operation).
 			AddContext("eventIndex", index).
 			AddContext("boundary", boundary)
 	}
@@ -225,122 +256,6 @@ func (v *RequestValidator) ValidateGetBoundaryRequest(request *eventstore.GetBou
 	return nil
 }
 
-// ValidateCreateUserRequest validates a CreateUserRequest
-func (v *RequestValidator) ValidateCreateUserRequest(request *eventstore.CreateUserRequest) error {
-	if request == nil {
-		return NewOrisunException("CreateUserRequest cannot be nil").
-			AddContext("operation", "createUser")
-	}
-
-	// Validate name
-	if strings.TrimSpace(request.Name) == "" {
-		return NewOrisunException("Name is required").
-			AddContext("operation", "createUser")
-	}
-
-	// Validate username
-	if strings.TrimSpace(request.Username) == "" {
-		return NewOrisunException("Username is required").
-			AddContext("operation", "createUser")
-	}
-
-	// Validate password
-	if strings.TrimSpace(request.Password) == "" {
-		return NewOrisunException("Password is required").
-			AddContext("operation", "createUser")
-	}
-
-	return nil
-}
-
-// ValidateDeleteUserRequest validates a DeleteUserRequest
-func (v *RequestValidator) ValidateDeleteUserRequest(request *eventstore.DeleteUserRequest) error {
-	if request == nil {
-		return NewOrisunException("DeleteUserRequest cannot be nil").
-			AddContext("operation", "deleteUser")
-	}
-
-	// Validate user_id
-	if strings.TrimSpace(request.UserId) == "" {
-		return NewOrisunException("User ID is required").
-			AddContext("operation", "deleteUser")
-	}
-
-	return nil
-}
-
-// ValidateChangePasswordRequest validates a ChangePasswordRequest
-func (v *RequestValidator) ValidateChangePasswordRequest(request *eventstore.ChangePasswordRequest) error {
-	if request == nil {
-		return NewOrisunException("ChangePasswordRequest cannot be nil").
-			AddContext("operation", "changePassword")
-	}
-
-	// Validate user_id
-	if strings.TrimSpace(request.UserId) == "" {
-		return NewOrisunException("User ID is required").
-			AddContext("operation", "changePassword")
-	}
-
-	// Validate current_password
-	if strings.TrimSpace(request.CurrentPassword) == "" {
-		return NewOrisunException("Current password is required").
-			AddContext("operation", "changePassword")
-	}
-
-	// Validate new_password
-	if strings.TrimSpace(request.NewPassword) == "" {
-		return NewOrisunException("New password is required").
-			AddContext("operation", "changePassword")
-	}
-
-	return nil
-}
-
-// ValidateListUsersRequest validates a ListUsersRequest
-func (v *RequestValidator) ValidateListUsersRequest(request *eventstore.ListUsersRequest) error {
-	if request == nil {
-		return NewOrisunException("ListUsersRequest cannot be nil").
-			AddContext("operation", "listUsers")
-	}
-
-	// ListUsersRequest has no required fields
-	return nil
-}
-
-// ValidateValidateCredentialsRequest validates a ValidateCredentialsRequest
-func (v *RequestValidator) ValidateValidateCredentialsRequest(request *eventstore.ValidateCredentialsRequest) error {
-	if request == nil {
-		return NewOrisunException("ValidateCredentialsRequest cannot be nil").
-			AddContext("operation", "validateCredentials")
-	}
-
-	// Validate username
-	if strings.TrimSpace(request.Username) == "" {
-		return NewOrisunException("Username is required").
-			AddContext("operation", "validateCredentials")
-	}
-
-	// Validate password
-	if strings.TrimSpace(request.Password) == "" {
-		return NewOrisunException("Password is required").
-			AddContext("operation", "validateCredentials")
-	}
-
-	return nil
-}
-
-// ValidateGetUserCountRequest validates a GetUserCountRequest
-func (v *RequestValidator) ValidateGetUserCountRequest(request *eventstore.GetUserCountRequest) error {
-	if request == nil {
-		return NewOrisunException("GetUserCountRequest cannot be nil").
-			AddContext("operation", "getUserCount")
-	}
-
-	// GetUserCountRequest has no required fields
-	return nil
-}
-
 // ValidateGetEventCountRequest validates a GetEventCountRequest
 func (v *RequestValidator) ValidateGetEventCountRequest(request *eventstore.GetEventCountRequest) error {
 	if request == nil {
@@ -410,12 +325,12 @@ func (v *RequestValidator) ValidateDropIndexRequest(request *eventstore.DropInde
 	return nil
 }
 
-// ExtractVersionNumbers extracts expected and actual version numbers from an error message
-func ExtractVersionNumbers(errorMsg string) (expected, actual int64, err error) {
-	// Define the regex pattern to match "Expected X, Actual Y"
-	pattern := regexp.MustCompile(`Expected\s+(\d+),\s+Actual\s+(\d+)`)
+var conflictPositions = regexp.MustCompile(`Expected\s+\(?(-?\d+)(?:,\s*-?\d+\))?,\s+Actual\s+\(?(-?\d+)`)
 
-	matches := pattern.FindStringSubmatch(errorMsg)
+// ExtractVersionNumbers extracts the expected and actual commit positions from the
+// message of a conflict, such as "Expected (5, 5), Actual (7, 7)".
+func ExtractVersionNumbers(errorMsg string) (expected, actual int64, err error) {
+	matches := conflictPositions.FindStringSubmatch(errorMsg)
 	if len(matches) != 3 {
 		return 0, 0, fmt.Errorf("could not extract version numbers from error message: %s", errorMsg)
 	}

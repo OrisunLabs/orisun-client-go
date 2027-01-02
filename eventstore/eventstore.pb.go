@@ -4,7 +4,7 @@
 // 	protoc        v6.32.0
 // source: eventstore.proto
 
-package orisun
+package grpcapi
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -71,10 +71,9 @@ func (Direction) EnumDescriptor() ([]byte, []int) {
 type StorageBackend int32
 
 const (
-	StorageBackend_STORAGE_BACKEND_UNSPECIFIED  StorageBackend = 0
-	StorageBackend_STORAGE_BACKEND_POSTGRES     StorageBackend = 1
-	StorageBackend_STORAGE_BACKEND_SQLITE       StorageBackend = 2
-	StorageBackend_STORAGE_BACKEND_FOUNDATIONDB StorageBackend = 3
+	StorageBackend_STORAGE_BACKEND_UNSPECIFIED StorageBackend = 0
+	StorageBackend_STORAGE_BACKEND_POSTGRES    StorageBackend = 1
+	StorageBackend_STORAGE_BACKEND_SQLITE      StorageBackend = 2
 )
 
 // Enum value maps for StorageBackend.
@@ -83,13 +82,11 @@ var (
 		0: "STORAGE_BACKEND_UNSPECIFIED",
 		1: "STORAGE_BACKEND_POSTGRES",
 		2: "STORAGE_BACKEND_SQLITE",
-		3: "STORAGE_BACKEND_FOUNDATIONDB",
 	}
 	StorageBackend_value = map[string]int32{
-		"STORAGE_BACKEND_UNSPECIFIED":  0,
-		"STORAGE_BACKEND_POSTGRES":     1,
-		"STORAGE_BACKEND_SQLITE":       2,
-		"STORAGE_BACKEND_FOUNDATIONDB": 3,
+		"STORAGE_BACKEND_UNSPECIFIED": 0,
+		"STORAGE_BACKEND_POSTGRES":    1,
+		"STORAGE_BACKEND_SQLITE":      2,
 	}
 )
 
@@ -129,6 +126,11 @@ const (
 	ServerCapability_SERVER_CAPABILITY_INDEX_MANAGEMENT            ServerCapability = 3
 	ServerCapability_SERVER_CAPABILITY_BOUNDARY_CATALOG            ServerCapability = 4
 	ServerCapability_SERVER_CAPABILITY_GRPC_HEALTH                 ServerCapability = 5
+	// The Query RPC, including views.
+	ServerCapability_SERVER_CAPABILITY_QUERY ServerCapability = 6
+	// Rules, functions, event types, views, and reactions as events; needs_rule;
+	// and DryRunRule, PreviewView, and PreviewReaction.
+	ServerCapability_SERVER_CAPABILITY_DEFINITIONS ServerCapability = 7
 )
 
 // Enum value maps for ServerCapability.
@@ -140,6 +142,8 @@ var (
 		3: "SERVER_CAPABILITY_INDEX_MANAGEMENT",
 		4: "SERVER_CAPABILITY_BOUNDARY_CATALOG",
 		5: "SERVER_CAPABILITY_GRPC_HEALTH",
+		6: "SERVER_CAPABILITY_QUERY",
+		7: "SERVER_CAPABILITY_DEFINITIONS",
 	}
 	ServerCapability_value = map[string]int32{
 		"SERVER_CAPABILITY_UNSPECIFIED":                 0,
@@ -148,6 +152,8 @@ var (
 		"SERVER_CAPABILITY_INDEX_MANAGEMENT":            3,
 		"SERVER_CAPABILITY_BOUNDARY_CATALOG":            4,
 		"SERVER_CAPABILITY_GRPC_HEALTH":                 5,
+		"SERVER_CAPABILITY_QUERY":                       6,
+		"SERVER_CAPABILITY_DEFINITIONS":                 7,
 	}
 )
 
@@ -325,6 +331,8 @@ func (IndexState) EnumDescriptor() ([]byte, []int) {
 	return file_eventstore_proto_rawDescGZIP(), []int{5}
 }
 
+// Position identifies one event in a boundary's total order. For consistency,
+// (-1, -1) means that the observed query had no match.
 type Position struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	CommitPosition  int64                  `protobuf:"varint,1,opt,name=commit_position,json=commitPosition,proto3" json:"commit_position,omitempty"`
@@ -378,9 +386,13 @@ func (x *Position) GetPreparePosition() int64 {
 }
 
 type Tag struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// Supported: eq, ne, gt, gte, lt, lte. Empty means eq.
+	// Ordered comparisons use the stored JSON type: numbers numerically,
+	// strings lexicographically. Missing/null values never match.
+	Operator      string `protobuf:"bytes,3,opt,name=operator,proto3" json:"operator,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -429,9 +441,17 @@ func (x *Tag) GetValue() string {
 	return ""
 }
 
+func (x *Tag) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
 type Criterion struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tags          []*Tag                 `protobuf:"bytes,1,rep,name=tags,proto3" json:"tags,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// All tags in one criterion must match.
+	Tags          []*Tag `protobuf:"bytes,1,rep,name=tags,proto3" json:"tags,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -474,8 +494,9 @@ func (x *Criterion) GetTags() []*Tag {
 }
 
 type Query struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Criteria      []*Criterion           `protobuf:"bytes,1,rep,name=criteria,proto3" json:"criteria,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// An event matches when it matches any criterion.
+	Criteria      []*Criterion `protobuf:"bytes,1,rep,name=criteria,proto3" json:"criteria,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -518,11 +539,14 @@ func (x *Query) GetCriteria() []*Criterion {
 }
 
 type EventToSave struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	EventType     string                 `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
-	Data          string                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	Metadata      string                 `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	EventType string                 `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	Data      string                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Metadata  string                 `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	// Refuses the save with FAILED_PRECONDITION and the reason RULE_MISSING unless
+	// a rule applies to this event. Set it on requests that rules must answer. It
+	// is not stored. A server without SERVER_CAPABILITY_DEFINITIONS ignores it.
+	NeedsRule     bool `protobuf:"varint,5,opt,name=needs_rule,json=needsRule,proto3" json:"needs_rule,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -557,13 +581,6 @@ func (*EventToSave) Descriptor() ([]byte, []int) {
 	return file_eventstore_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *EventToSave) GetEventId() string {
-	if x != nil {
-		return x.EventId
-	}
-	return ""
-}
-
 func (x *EventToSave) GetEventType() string {
 	if x != nil {
 		return x.EventType
@@ -585,14 +602,22 @@ func (x *EventToSave) GetMetadata() string {
 	return ""
 }
 
+func (x *EventToSave) GetNeedsRule() bool {
+	if x != nil {
+		return x.NeedsRule
+	}
+	return false
+}
+
 type Event struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	EventType     string                 `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
-	Data          string                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	Metadata      string                 `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	Position      *Position              `protobuf:"bytes,6,opt,name=position,proto3" json:"position,omitempty"`
-	DateCreated   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=date_created,json=dateCreated,proto3" json:"date_created,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	EventType   string                 `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	Data        string                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Metadata    string                 `protobuf:"bytes,4,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	Position    *Position              `protobuf:"bytes,6,opt,name=position,proto3" json:"position,omitempty"`
+	DateCreated *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=date_created,json=dateCreated,proto3" json:"date_created,omitempty"`
+	// Identifies the atomic save that recorded this event.
+	WriteId       string `protobuf:"bytes,8,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,13 +650,6 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
 	return file_eventstore_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *Event) GetEventId() string {
-	if x != nil {
-		return x.EventId
-	}
-	return ""
 }
 
 func (x *Event) GetEventType() string {
@@ -669,9 +687,18 @@ func (x *Event) GetDateCreated() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Event) GetWriteId() string {
+	if x != nil {
+		return x.WriteId
+	}
+	return ""
+}
+
 type WriteResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	LogPosition   *Position              `protobuf:"bytes,1,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Position of the last event in the committed batch.
+	LogPosition   *Position `protobuf:"bytes,1,opt,name=log_position,json=logPosition,proto3" json:"log_position,omitempty"`
+	WriteId       string    `protobuf:"bytes,2,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -713,6 +740,73 @@ func (x *WriteResult) GetLogPosition() *Position {
 	return nil
 }
 
+func (x *WriteResult) GetWriteId() string {
+	if x != nil {
+		return x.WriteId
+	}
+	return ""
+}
+
+// ConsistencyObservation records the latest position observed for one complete
+// query. SaveEventsV2 requires every supplied observation to remain current.
+type ConsistencyObservation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The complete OR query whose latest matching position was observed. Every
+	// criterion and every tag within it must be non-empty.
+	Query *Query `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	// Position of the newest event matching the complete query, or (-1, -1)
+	// when the query matched no event.
+	Position      *Position `protobuf:"bytes,2,opt,name=position,proto3" json:"position,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConsistencyObservation) Reset() {
+	*x = ConsistencyObservation{}
+	mi := &file_eventstore_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConsistencyObservation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConsistencyObservation) ProtoMessage() {}
+
+func (x *ConsistencyObservation) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConsistencyObservation.ProtoReflect.Descriptor instead.
+func (*ConsistencyObservation) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ConsistencyObservation) GetQuery() *Query {
+	if x != nil {
+		return x.Query
+	}
+	return nil
+}
+
+func (x *ConsistencyObservation) GetPosition() *Position {
+	if x != nil {
+		return x.Position
+	}
+	return nil
+}
+
+// Client convenience shape for a save guarded by one complete query.
+// SDKs translate this request to SaveEventsV2; it has no separate RPC.
 type SaveQuery struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ExpectedPosition *Position              `protobuf:"bytes,1,opt,name=expected_position,json=expectedPosition,proto3" json:"expected_position,omitempty"`
@@ -723,7 +817,7 @@ type SaveQuery struct {
 
 func (x *SaveQuery) Reset() {
 	*x = SaveQuery{}
-	mi := &file_eventstore_proto_msgTypes[7]
+	mi := &file_eventstore_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -735,7 +829,7 @@ func (x *SaveQuery) String() string {
 func (*SaveQuery) ProtoMessage() {}
 
 func (x *SaveQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[7]
+	mi := &file_eventstore_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -748,7 +842,7 @@ func (x *SaveQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveQuery.ProtoReflect.Descriptor instead.
 func (*SaveQuery) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{7}
+	return file_eventstore_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SaveQuery) GetExpectedPosition() *Position {
@@ -776,7 +870,7 @@ type SaveEventsRequest struct {
 
 func (x *SaveEventsRequest) Reset() {
 	*x = SaveEventsRequest{}
-	mi := &file_eventstore_proto_msgTypes[8]
+	mi := &file_eventstore_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -788,7 +882,7 @@ func (x *SaveEventsRequest) String() string {
 func (*SaveEventsRequest) ProtoMessage() {}
 
 func (x *SaveEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[8]
+	mi := &file_eventstore_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -801,7 +895,7 @@ func (x *SaveEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveEventsRequest.ProtoReflect.Descriptor instead.
 func (*SaveEventsRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{8}
+	return file_eventstore_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SaveEventsRequest) GetBoundary() string {
@@ -825,6 +919,176 @@ func (x *SaveEventsRequest) GetEvents() []*EventToSave {
 	return nil
 }
 
+type SaveEventsV2Request struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Active boundary receiving this atomic event batch.
+	Boundary string `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	// One or more events. Every event commits or none does.
+	Events []*EventToSave `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"`
+	// Complete query observations that must all still be current. Empty means an
+	// unconditional append.
+	Consistency   []*ConsistencyObservation `protobuf:"bytes,3,rep,name=consistency,proto3" json:"consistency,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveEventsV2Request) Reset() {
+	*x = SaveEventsV2Request{}
+	mi := &file_eventstore_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveEventsV2Request) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveEventsV2Request) ProtoMessage() {}
+
+func (x *SaveEventsV2Request) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveEventsV2Request.ProtoReflect.Descriptor instead.
+func (*SaveEventsV2Request) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SaveEventsV2Request) GetBoundary() string {
+	if x != nil {
+		return x.Boundary
+	}
+	return ""
+}
+
+func (x *SaveEventsV2Request) GetEvents() []*EventToSave {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *SaveEventsV2Request) GetConsistency() []*ConsistencyObservation {
+	if x != nil {
+		return x.Consistency
+	}
+	return nil
+}
+
+type GetWriteContextRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Boundary      string                 `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	WriteId       string                 `protobuf:"bytes,2,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWriteContextRequest) Reset() {
+	*x = GetWriteContextRequest{}
+	mi := &file_eventstore_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWriteContextRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWriteContextRequest) ProtoMessage() {}
+
+func (x *GetWriteContextRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWriteContextRequest.ProtoReflect.Descriptor instead.
+func (*GetWriteContextRequest) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *GetWriteContextRequest) GetBoundary() string {
+	if x != nil {
+		return x.Boundary
+	}
+	return ""
+}
+
+func (x *GetWriteContextRequest) GetWriteId() string {
+	if x != nil {
+		return x.WriteId
+	}
+	return ""
+}
+
+// Store-owned conditions checked when accepting one atomic save.
+type WriteContext struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	WriteId string                 `protobuf:"bytes,1,opt,name=write_id,json=writeId,proto3" json:"write_id,omitempty"`
+	// Empty means an unconditional append.
+	Consistency   []*ConsistencyObservation `protobuf:"bytes,2,rep,name=consistency,proto3" json:"consistency,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteContext) Reset() {
+	*x = WriteContext{}
+	mi := &file_eventstore_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteContext) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteContext) ProtoMessage() {}
+
+func (x *WriteContext) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteContext.ProtoReflect.Descriptor instead.
+func (*WriteContext) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *WriteContext) GetWriteId() string {
+	if x != nil {
+		return x.WriteId
+	}
+	return ""
+}
+
+func (x *WriteContext) GetConsistency() []*ConsistencyObservation {
+	if x != nil {
+		return x.Consistency
+	}
+	return nil
+}
+
 type GetEventsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Query         *Query                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
@@ -838,7 +1102,7 @@ type GetEventsRequest struct {
 
 func (x *GetEventsRequest) Reset() {
 	*x = GetEventsRequest{}
-	mi := &file_eventstore_proto_msgTypes[9]
+	mi := &file_eventstore_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -850,7 +1114,7 @@ func (x *GetEventsRequest) String() string {
 func (*GetEventsRequest) ProtoMessage() {}
 
 func (x *GetEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[9]
+	mi := &file_eventstore_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -863,7 +1127,7 @@ func (x *GetEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventsRequest.ProtoReflect.Descriptor instead.
 func (*GetEventsRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{9}
+	return file_eventstore_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetEventsRequest) GetQuery() *Query {
@@ -910,7 +1174,7 @@ type GetEventsResponse struct {
 
 func (x *GetEventsResponse) Reset() {
 	*x = GetEventsResponse{}
-	mi := &file_eventstore_proto_msgTypes[10]
+	mi := &file_eventstore_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -922,7 +1186,7 @@ func (x *GetEventsResponse) String() string {
 func (*GetEventsResponse) ProtoMessage() {}
 
 func (x *GetEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[10]
+	mi := &file_eventstore_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -935,7 +1199,7 @@ func (x *GetEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventsResponse.ProtoReflect.Descriptor instead.
 func (*GetEventsResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{10}
+	return file_eventstore_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetEventsResponse) GetEvents() []*Event {
@@ -957,7 +1221,7 @@ type CatchUpSubscribeToEventStoreRequest struct {
 
 func (x *CatchUpSubscribeToEventStoreRequest) Reset() {
 	*x = CatchUpSubscribeToEventStoreRequest{}
-	mi := &file_eventstore_proto_msgTypes[11]
+	mi := &file_eventstore_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -969,7 +1233,7 @@ func (x *CatchUpSubscribeToEventStoreRequest) String() string {
 func (*CatchUpSubscribeToEventStoreRequest) ProtoMessage() {}
 
 func (x *CatchUpSubscribeToEventStoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[11]
+	mi := &file_eventstore_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -982,7 +1246,7 @@ func (x *CatchUpSubscribeToEventStoreRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use CatchUpSubscribeToEventStoreRequest.ProtoReflect.Descriptor instead.
 func (*CatchUpSubscribeToEventStoreRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{11}
+	return file_eventstore_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CatchUpSubscribeToEventStoreRequest) GetAfterPosition() *Position {
@@ -1021,7 +1285,7 @@ type PingRequest struct {
 
 func (x *PingRequest) Reset() {
 	*x = PingRequest{}
-	mi := &file_eventstore_proto_msgTypes[12]
+	mi := &file_eventstore_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1033,7 +1297,7 @@ func (x *PingRequest) String() string {
 func (*PingRequest) ProtoMessage() {}
 
 func (x *PingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[12]
+	mi := &file_eventstore_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1046,7 +1310,7 @@ func (x *PingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
 func (*PingRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{12}
+	return file_eventstore_proto_rawDescGZIP(), []int{16}
 }
 
 type PingResponse struct {
@@ -1057,7 +1321,7 @@ type PingResponse struct {
 
 func (x *PingResponse) Reset() {
 	*x = PingResponse{}
-	mi := &file_eventstore_proto_msgTypes[13]
+	mi := &file_eventstore_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1069,7 +1333,7 @@ func (x *PingResponse) String() string {
 func (*PingResponse) ProtoMessage() {}
 
 func (x *PingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[13]
+	mi := &file_eventstore_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1082,7 +1346,7 @@ func (x *PingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingResponse.ProtoReflect.Descriptor instead.
 func (*PingResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{13}
+	return file_eventstore_proto_rawDescGZIP(), []int{17}
 }
 
 type GetServerInfoRequest struct {
@@ -1093,7 +1357,7 @@ type GetServerInfoRequest struct {
 
 func (x *GetServerInfoRequest) Reset() {
 	*x = GetServerInfoRequest{}
-	mi := &file_eventstore_proto_msgTypes[14]
+	mi := &file_eventstore_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1105,7 +1369,7 @@ func (x *GetServerInfoRequest) String() string {
 func (*GetServerInfoRequest) ProtoMessage() {}
 
 func (x *GetServerInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[14]
+	mi := &file_eventstore_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1118,7 +1382,7 @@ func (x *GetServerInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetServerInfoRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{14}
+	return file_eventstore_proto_rawDescGZIP(), []int{18}
 }
 
 type GetServerInfoResponse struct {
@@ -1135,7 +1399,7 @@ type GetServerInfoResponse struct {
 
 func (x *GetServerInfoResponse) Reset() {
 	*x = GetServerInfoResponse{}
-	mi := &file_eventstore_proto_msgTypes[15]
+	mi := &file_eventstore_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1411,7 @@ func (x *GetServerInfoResponse) String() string {
 func (*GetServerInfoResponse) ProtoMessage() {}
 
 func (x *GetServerInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[15]
+	mi := &file_eventstore_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1424,7 @@ func (x *GetServerInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetServerInfoResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{15}
+	return file_eventstore_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetServerInfoResponse) GetVersion() string {
@@ -1205,13 +1469,10 @@ func (x *GetServerInfoResponse) GetCapabilities() []ServerCapability {
 	return nil
 }
 
-// GetLatestByCriteria returns the latest event matching each criterion,
-// assembled by the server from ONE consistent read snapshot, plus the
-// context_position to use as SaveEvents.query.expected_position with the same
-// combined criteria. Assembling the same context from independent GetEvents
-// calls is not equivalent: an event can commit between the calls with a
-// position below the observed maximum, and a scalar expected position cannot
-// detect that.
+// GetLatestByCriteria returns the latest event matching each criterion from one
+// read snapshot. context_position is the latest match across the complete OR
+// criteria list. Pair the exact criteria, wrapped in one Query, with that
+// position to create one SaveEventsV2 consistency observation.
 type GetLatestByCriteriaRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Boundary      string                 `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
@@ -1222,7 +1483,7 @@ type GetLatestByCriteriaRequest struct {
 
 func (x *GetLatestByCriteriaRequest) Reset() {
 	*x = GetLatestByCriteriaRequest{}
-	mi := &file_eventstore_proto_msgTypes[16]
+	mi := &file_eventstore_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1234,7 +1495,7 @@ func (x *GetLatestByCriteriaRequest) String() string {
 func (*GetLatestByCriteriaRequest) ProtoMessage() {}
 
 func (x *GetLatestByCriteriaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[16]
+	mi := &file_eventstore_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1247,7 +1508,7 @@ func (x *GetLatestByCriteriaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLatestByCriteriaRequest.ProtoReflect.Descriptor instead.
 func (*GetLatestByCriteriaRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{16}
+	return file_eventstore_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetLatestByCriteriaRequest) GetBoundary() string {
@@ -1275,7 +1536,7 @@ type LatestCriterionResult struct {
 
 func (x *LatestCriterionResult) Reset() {
 	*x = LatestCriterionResult{}
-	mi := &file_eventstore_proto_msgTypes[17]
+	mi := &file_eventstore_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1287,7 +1548,7 @@ func (x *LatestCriterionResult) String() string {
 func (*LatestCriterionResult) ProtoMessage() {}
 
 func (x *LatestCriterionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[17]
+	mi := &file_eventstore_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1300,7 +1561,7 @@ func (x *LatestCriterionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LatestCriterionResult.ProtoReflect.Descriptor instead.
 func (*LatestCriterionResult) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{17}
+	return file_eventstore_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LatestCriterionResult) GetCriterion() *Criterion {
@@ -1330,7 +1591,7 @@ type GetLatestByCriteriaResponse struct {
 
 func (x *GetLatestByCriteriaResponse) Reset() {
 	*x = GetLatestByCriteriaResponse{}
-	mi := &file_eventstore_proto_msgTypes[18]
+	mi := &file_eventstore_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1342,7 +1603,7 @@ func (x *GetLatestByCriteriaResponse) String() string {
 func (*GetLatestByCriteriaResponse) ProtoMessage() {}
 
 func (x *GetLatestByCriteriaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[18]
+	mi := &file_eventstore_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1355,7 +1616,7 @@ func (x *GetLatestByCriteriaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLatestByCriteriaResponse.ProtoReflect.Descriptor instead.
 func (*GetLatestByCriteriaResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{18}
+	return file_eventstore_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetLatestByCriteriaResponse) GetResults() []*LatestCriterionResult {
@@ -1372,6 +1633,1220 @@ func (x *GetLatestByCriteriaResponse) GetContextPosition() *Position {
 	return nil
 }
 
+// QueryRequest reads matching events once, or continuously with follow. With
+// view it reads the rows of a view instead.
+type QueryRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Boundary string                 `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	// No criteria select every event except system events, which a criterion has
+	// to name by type. With view, it selects rows by their fields.
+	Query *Query `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	// Exclusive, in the order of direction. Unset starts at the first event in
+	// that direction.
+	AfterPosition *Position `protobuf:"bytes,3,opt,name=after_position,json=afterPosition,proto3" json:"after_position,omitempty"`
+	Direction     Direction `protobuf:"varint,4,opt,name=direction,proto3,enum=orisun.Direction" json:"direction,omitempty"`
+	// The most events or rows. Zero reads every match.
+	Limit uint32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Only the newest match of each criterion, all from one snapshot. Cannot be
+	// combined with after_position, DESC, limit, or follow.
+	LatestPerCriterion bool `protobuf:"varint,6,opt,name=latest_per_criterion,json=latestPerCriterion,proto3" json:"latest_per_criterion,omitempty"`
+	// Keep delivering new events until the call ends. Cannot be combined with
+	// DESC or limit.
+	Follow bool `protobuf:"varint,7,opt,name=follow,proto3" json:"follow,omitempty"`
+	// With follow: allow one follower with this name in the boundary at a time.
+	SubscriberName string `protobuf:"bytes,8,opt,name=subscriber_name,json=subscriberName,proto3" json:"subscriber_name,omitempty"`
+	// Only boundary, query, and limit can be combined with view.
+	View          *ViewRead `protobuf:"bytes,9,opt,name=view,proto3" json:"view,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryRequest) Reset() {
+	*x = QueryRequest{}
+	mi := &file_eventstore_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryRequest) ProtoMessage() {}
+
+func (x *QueryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryRequest.ProtoReflect.Descriptor instead.
+func (*QueryRequest) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *QueryRequest) GetBoundary() string {
+	if x != nil {
+		return x.Boundary
+	}
+	return ""
+}
+
+func (x *QueryRequest) GetQuery() *Query {
+	if x != nil {
+		return x.Query
+	}
+	return nil
+}
+
+func (x *QueryRequest) GetAfterPosition() *Position {
+	if x != nil {
+		return x.AfterPosition
+	}
+	return nil
+}
+
+func (x *QueryRequest) GetDirection() Direction {
+	if x != nil {
+		return x.Direction
+	}
+	return Direction_ASC
+}
+
+func (x *QueryRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *QueryRequest) GetLatestPerCriterion() bool {
+	if x != nil {
+		return x.LatestPerCriterion
+	}
+	return false
+}
+
+func (x *QueryRequest) GetFollow() bool {
+	if x != nil {
+		return x.Follow
+	}
+	return false
+}
+
+func (x *QueryRequest) GetSubscriberName() string {
+	if x != nil {
+		return x.SubscriberName
+	}
+	return ""
+}
+
+func (x *QueryRequest) GetView() *ViewRead {
+	if x != nil {
+		return x.View
+	}
+	return nil
+}
+
+// ViewRead says how to read the rows of a view, all from one snapshot.
+type ViewRead struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Rows that are equal in all of it follow the key of the view. A row without
+	// a field comes before those that have it.
+	OrderBy []*ViewOrder `protobuf:"bytes,2,rep,name=order_by,json=orderBy,proto3" json:"order_by,omitempty"`
+	// Continue after the row with this cursor, in the same order.
+	AfterRow string `protobuf:"bytes,3,opt,name=after_row,json=afterRow,proto3" json:"after_row,omitempty"`
+	// Wait until the rows include every event up to this position, such as the one
+	// that a save returned.
+	Reached *Position `protobuf:"bytes,4,opt,name=reached,proto3" json:"reached,omitempty"`
+	// Totals cover every selected row, whatever limit and after_row are.
+	Totals        []*ViewTotal `protobuf:"bytes,5,rep,name=totals,proto3" json:"totals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewRead) Reset() {
+	*x = ViewRead{}
+	mi := &file_eventstore_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewRead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewRead) ProtoMessage() {}
+
+func (x *ViewRead) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewRead.ProtoReflect.Descriptor instead.
+func (*ViewRead) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ViewRead) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ViewRead) GetOrderBy() []*ViewOrder {
+	if x != nil {
+		return x.OrderBy
+	}
+	return nil
+}
+
+func (x *ViewRead) GetAfterRow() string {
+	if x != nil {
+		return x.AfterRow
+	}
+	return ""
+}
+
+func (x *ViewRead) GetReached() *Position {
+	if x != nil {
+		return x.Reached
+	}
+	return nil
+}
+
+func (x *ViewRead) GetTotals() []*ViewTotal {
+	if x != nil {
+		return x.Totals
+	}
+	return nil
+}
+
+type ViewOrder struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Field         string                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	Descending    bool                   `protobuf:"varint,2,opt,name=descending,proto3" json:"descending,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewOrder) Reset() {
+	*x = ViewOrder{}
+	mi := &file_eventstore_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewOrder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewOrder) ProtoMessage() {}
+
+func (x *ViewOrder) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewOrder.ProtoReflect.Descriptor instead.
+func (*ViewOrder) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ViewOrder) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *ViewOrder) GetDescending() bool {
+	if x != nil {
+		return x.Descending
+	}
+	return false
+}
+
+// ViewTotal counts the selected rows that also match its own query.
+type ViewTotal struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Query *Query                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	// A field to add up. Rows without it add nothing.
+	Sum string `protobuf:"bytes,2,opt,name=sum,proto3" json:"sum,omitempty"`
+	// Gives one total for each value of this field.
+	By            string `protobuf:"bytes,3,opt,name=by,proto3" json:"by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewTotal) Reset() {
+	*x = ViewTotal{}
+	mi := &file_eventstore_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewTotal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewTotal) ProtoMessage() {}
+
+func (x *ViewTotal) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewTotal.ProtoReflect.Descriptor instead.
+func (*ViewTotal) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ViewTotal) GetQuery() *Query {
+	if x != nil {
+		return x.Query
+	}
+	return nil
+}
+
+func (x *ViewTotal) GetSum() string {
+	if x != nil {
+		return x.Sum
+	}
+	return ""
+}
+
+func (x *ViewTotal) GetBy() string {
+	if x != nil {
+		return x.By
+	}
+	return ""
+}
+
+// One row of a view.
+type ViewRow struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A JSON object.
+	Data string `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	// Continues a read after this row.
+	Cursor        string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewRow) Reset() {
+	*x = ViewRow{}
+	mi := &file_eventstore_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewRow) ProtoMessage() {}
+
+func (x *ViewRow) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewRow.ProtoReflect.Descriptor instead.
+func (*ViewRow) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ViewRow) GetData() string {
+	if x != nil {
+		return x.Data
+	}
+	return ""
+}
+
+func (x *ViewRow) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type ViewTotalResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Index of the total in the request.
+	Total uint32 `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	By    string `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
+	Count int64  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	// A decimal in text. Empty if the request names no field to add up.
+	Sum           string `protobuf:"bytes,4,opt,name=sum,proto3" json:"sum,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewTotalResult) Reset() {
+	*x = ViewTotalResult{}
+	mi := &file_eventstore_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewTotalResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewTotalResult) ProtoMessage() {}
+
+func (x *ViewTotalResult) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewTotalResult.ProtoReflect.Descriptor instead.
+func (*ViewTotalResult) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ViewTotalResult) GetTotal() uint32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *ViewTotalResult) GetBy() string {
+	if x != nil {
+		return x.By
+	}
+	return ""
+}
+
+func (x *ViewTotalResult) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ViewTotalResult) GetSum() string {
+	if x != nil {
+		return x.Sum
+	}
+	return ""
+}
+
+// LatestMatch is the result for one criterion. Results arrive in the order of
+// the criteria, one for each.
+type LatestMatch struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unset when no event matches the criterion.
+	Event         *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LatestMatch) Reset() {
+	*x = LatestMatch{}
+	mi := &file_eventstore_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LatestMatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LatestMatch) ProtoMessage() {}
+
+func (x *LatestMatch) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LatestMatch.ProtoReflect.Descriptor instead.
+func (*LatestMatch) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *LatestMatch) GetEvent() *Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+type QueryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Response:
+	//
+	//	*QueryResponse_Event
+	//	*QueryResponse_Latest
+	//	*QueryResponse_ContextPosition
+	//	*QueryResponse_Row
+	//	*QueryResponse_Total
+	Response      isQueryResponse_Response `protobuf_oneof:"response"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryResponse) Reset() {
+	*x = QueryResponse{}
+	mi := &file_eventstore_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryResponse) ProtoMessage() {}
+
+func (x *QueryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryResponse.ProtoReflect.Descriptor instead.
+func (*QueryResponse) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *QueryResponse) GetResponse() isQueryResponse_Response {
+	if x != nil {
+		return x.Response
+	}
+	return nil
+}
+
+func (x *QueryResponse) GetEvent() *Event {
+	if x != nil {
+		if x, ok := x.Response.(*QueryResponse_Event); ok {
+			return x.Event
+		}
+	}
+	return nil
+}
+
+func (x *QueryResponse) GetLatest() *LatestMatch {
+	if x != nil {
+		if x, ok := x.Response.(*QueryResponse_Latest); ok {
+			return x.Latest
+		}
+	}
+	return nil
+}
+
+func (x *QueryResponse) GetContextPosition() *Position {
+	if x != nil {
+		if x, ok := x.Response.(*QueryResponse_ContextPosition); ok {
+			return x.ContextPosition
+		}
+	}
+	return nil
+}
+
+func (x *QueryResponse) GetRow() *ViewRow {
+	if x != nil {
+		if x, ok := x.Response.(*QueryResponse_Row); ok {
+			return x.Row
+		}
+	}
+	return nil
+}
+
+func (x *QueryResponse) GetTotal() *ViewTotalResult {
+	if x != nil {
+		if x, ok := x.Response.(*QueryResponse_Total); ok {
+			return x.Total
+		}
+	}
+	return nil
+}
+
+type isQueryResponse_Response interface {
+	isQueryResponse_Response()
+}
+
+type QueryResponse_Event struct {
+	Event *Event `protobuf:"bytes,1,opt,name=event,proto3,oneof"`
+}
+
+type QueryResponse_Latest struct {
+	Latest *LatestMatch `protobuf:"bytes,2,opt,name=latest,proto3,oneof"`
+}
+
+type QueryResponse_ContextPosition struct {
+	// The newest matching position, or (-1, -1). Use it with the same query as an
+	// observation of the next save. It arrives once, after every existing match.
+	// It is left out when limit ended the read, or when a descending read began
+	// at a position, because newer matches may then be unseen.
+	//
+	// For a view it is the last event that the rows include. It arrives last, and
+	// it is not an observation.
+	ContextPosition *Position `protobuf:"bytes,3,opt,name=context_position,json=contextPosition,proto3,oneof"`
+}
+
+type QueryResponse_Row struct {
+	// Rows come before totals.
+	Row *ViewRow `protobuf:"bytes,4,opt,name=row,proto3,oneof"`
+}
+
+type QueryResponse_Total struct {
+	Total *ViewTotalResult `protobuf:"bytes,5,opt,name=total,proto3,oneof"`
+}
+
+func (*QueryResponse_Event) isQueryResponse_Response() {}
+
+func (*QueryResponse_Latest) isQueryResponse_Response() {}
+
+func (*QueryResponse_ContextPosition) isQueryResponse_Response() {}
+
+func (*QueryResponse_Row) isQueryResponse_Response() {}
+
+func (*QueryResponse_Total) isQueryResponse_Response() {}
+
+// An index that a definition needs and the boundary lacks.
+type MissingIndex struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fields        []*IndexField          `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MissingIndex) Reset() {
+	*x = MissingIndex{}
+	mi := &file_eventstore_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MissingIndex) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MissingIndex) ProtoMessage() {}
+
+func (x *MissingIndex) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MissingIndex.ProtoReflect.Descriptor instead.
+func (*MissingIndex) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *MissingIndex) GetFields() []*IndexField {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+type DryRunRuleRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Boundary string                 `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	// The data of a $RuleDefined event, as JSON.
+	Definition string `protobuf:"bytes,2,opt,name=definition,proto3" json:"definition,omitempty"`
+	// The most violations to return, or 100 if 0. All are counted.
+	Limit         uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DryRunRuleRequest) Reset() {
+	*x = DryRunRuleRequest{}
+	mi := &file_eventstore_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DryRunRuleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DryRunRuleRequest) ProtoMessage() {}
+
+func (x *DryRunRuleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DryRunRuleRequest.ProtoReflect.Descriptor instead.
+func (*DryRunRuleRequest) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *DryRunRuleRequest) GetBoundary() string {
+	if x != nil {
+		return x.Boundary
+	}
+	return ""
+}
+
+func (x *DryRunRuleRequest) GetDefinition() string {
+	if x != nil {
+		return x.Definition
+	}
+	return ""
+}
+
+func (x *DryRunRuleRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type RuleViolation struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Position      *Position              `protobuf:"bytes,1,opt,name=position,proto3" json:"position,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuleViolation) Reset() {
+	*x = RuleViolation{}
+	mi := &file_eventstore_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuleViolation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuleViolation) ProtoMessage() {}
+
+func (x *RuleViolation) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuleViolation.ProtoReflect.Descriptor instead.
+func (*RuleViolation) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *RuleViolation) GetPosition() *Position {
+	if x != nil {
+		return x.Position
+	}
+	return nil
+}
+
+func (x *RuleViolation) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type DryRunRuleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Events that the rule judges, and those of them that break it.
+	Evaluated int64 `protobuf:"varint,1,opt,name=evaluated,proto3" json:"evaluated,omitempty"`
+	Rejected  int64 `protobuf:"varint,2,opt,name=rejected,proto3" json:"rejected,omitempty"`
+	// The earliest rejected events.
+	Violations []*RuleViolation `protobuf:"bytes,3,rep,name=violations,proto3" json:"violations,omitempty"`
+	// Fields that the rule reads but that no judged event has. They may be
+	// misspelled.
+	UnseenFields   []string        `protobuf:"bytes,4,rep,name=unseen_fields,json=unseenFields,proto3" json:"unseen_fields,omitempty"`
+	MissingIndexes []*MissingIndex `protobuf:"bytes,5,rep,name=missing_indexes,json=missingIndexes,proto3" json:"missing_indexes,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *DryRunRuleResponse) Reset() {
+	*x = DryRunRuleResponse{}
+	mi := &file_eventstore_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DryRunRuleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DryRunRuleResponse) ProtoMessage() {}
+
+func (x *DryRunRuleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DryRunRuleResponse.ProtoReflect.Descriptor instead.
+func (*DryRunRuleResponse) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *DryRunRuleResponse) GetEvaluated() int64 {
+	if x != nil {
+		return x.Evaluated
+	}
+	return 0
+}
+
+func (x *DryRunRuleResponse) GetRejected() int64 {
+	if x != nil {
+		return x.Rejected
+	}
+	return 0
+}
+
+func (x *DryRunRuleResponse) GetViolations() []*RuleViolation {
+	if x != nil {
+		return x.Violations
+	}
+	return nil
+}
+
+func (x *DryRunRuleResponse) GetUnseenFields() []string {
+	if x != nil {
+		return x.UnseenFields
+	}
+	return nil
+}
+
+func (x *DryRunRuleResponse) GetMissingIndexes() []*MissingIndex {
+	if x != nil {
+		return x.MissingIndexes
+	}
+	return nil
+}
+
+type PreviewViewRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Boundary string                 `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	// The data of a $ViewDefined event, as JSON.
+	Definition string `protobuf:"bytes,2,opt,name=definition,proto3" json:"definition,omitempty"`
+	// The most rows to return, or 100 if 0. All are counted.
+	Limit         uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewViewRequest) Reset() {
+	*x = PreviewViewRequest{}
+	mi := &file_eventstore_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewViewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewViewRequest) ProtoMessage() {}
+
+func (x *PreviewViewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewViewRequest.ProtoReflect.Descriptor instead.
+func (*PreviewViewRequest) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *PreviewViewRequest) GetBoundary() string {
+	if x != nil {
+		return x.Boundary
+	}
+	return ""
+}
+
+func (x *PreviewViewRequest) GetDefinition() string {
+	if x != nil {
+		return x.Definition
+	}
+	return ""
+}
+
+func (x *PreviewViewRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type PreviewViewResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The first rows in order of their key, each a JSON object.
+	Rows  []string `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	Count int64    `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// The event that would stop the view, and why. Empty if none does. The rows are
+	// then those from before it.
+	Failure        string          `protobuf:"bytes,3,opt,name=failure,proto3" json:"failure,omitempty"`
+	MissingIndexes []*MissingIndex `protobuf:"bytes,4,rep,name=missing_indexes,json=missingIndexes,proto3" json:"missing_indexes,omitempty"`
+	// Observes every definition that the preview relied on. Save the view with it to
+	// be refused if one of them has changed since.
+	Definitions   *ConsistencyObservation `protobuf:"bytes,5,opt,name=definitions,proto3" json:"definitions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewViewResponse) Reset() {
+	*x = PreviewViewResponse{}
+	mi := &file_eventstore_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewViewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewViewResponse) ProtoMessage() {}
+
+func (x *PreviewViewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewViewResponse.ProtoReflect.Descriptor instead.
+func (*PreviewViewResponse) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *PreviewViewResponse) GetRows() []string {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+func (x *PreviewViewResponse) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *PreviewViewResponse) GetFailure() string {
+	if x != nil {
+		return x.Failure
+	}
+	return ""
+}
+
+func (x *PreviewViewResponse) GetMissingIndexes() []*MissingIndex {
+	if x != nil {
+		return x.MissingIndexes
+	}
+	return nil
+}
+
+func (x *PreviewViewResponse) GetDefinitions() *ConsistencyObservation {
+	if x != nil {
+		return x.Definitions
+	}
+	return nil
+}
+
+type PreviewReactionRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Boundary string                 `protobuf:"bytes,1,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	// The data of a $ReactionDefined event, as JSON. Its view must be defined.
+	Definition string `protobuf:"bytes,2,opt,name=definition,proto3" json:"definition,omitempty"`
+	// The most requests to return, or 100 if 0. All due rows are counted.
+	Limit         uint32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewReactionRequest) Reset() {
+	*x = PreviewReactionRequest{}
+	mi := &file_eventstore_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewReactionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewReactionRequest) ProtoMessage() {}
+
+func (x *PreviewReactionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewReactionRequest.ProtoReflect.Descriptor instead.
+func (*PreviewReactionRequest) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *PreviewReactionRequest) GetBoundary() string {
+	if x != nil {
+		return x.Boundary
+	}
+	return ""
+}
+
+func (x *PreviewReactionRequest) GetDefinition() string {
+	if x != nil {
+		return x.Definition
+	}
+	return ""
+}
+
+func (x *PreviewReactionRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+// The request for one row. Rules have not judged it.
+type PreviewedRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The row, as JSON.
+	Row       string `protobuf:"bytes,1,opt,name=row,proto3" json:"row,omitempty"`
+	EventType string `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	Data      string `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// Why there is no request for the row. Empty if there is one.
+	Problem       string `protobuf:"bytes,4,opt,name=problem,proto3" json:"problem,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewedRequest) Reset() {
+	*x = PreviewedRequest{}
+	mi := &file_eventstore_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewedRequest) ProtoMessage() {}
+
+func (x *PreviewedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewedRequest.ProtoReflect.Descriptor instead.
+func (*PreviewedRequest) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *PreviewedRequest) GetRow() string {
+	if x != nil {
+		return x.Row
+	}
+	return ""
+}
+
+func (x *PreviewedRequest) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+func (x *PreviewedRequest) GetData() string {
+	if x != nil {
+		return x.Data
+	}
+	return ""
+}
+
+func (x *PreviewedRequest) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+type PreviewReactionResponse struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Requests []*PreviewedRequest    `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	// Rows that are due now, and the others.
+	Due   int64 `protobuf:"varint,2,opt,name=due,proto3" json:"due,omitempty"`
+	Later int64 `protobuf:"varint,3,opt,name=later,proto3" json:"later,omitempty"`
+	// As in PreviewViewResponse.
+	Definitions   *ConsistencyObservation `protobuf:"bytes,4,opt,name=definitions,proto3" json:"definitions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewReactionResponse) Reset() {
+	*x = PreviewReactionResponse{}
+	mi := &file_eventstore_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewReactionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewReactionResponse) ProtoMessage() {}
+
+func (x *PreviewReactionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_eventstore_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewReactionResponse.ProtoReflect.Descriptor instead.
+func (*PreviewReactionResponse) Descriptor() ([]byte, []int) {
+	return file_eventstore_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *PreviewReactionResponse) GetRequests() []*PreviewedRequest {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+func (x *PreviewReactionResponse) GetDue() int64 {
+	if x != nil {
+		return x.Due
+	}
+	return 0
+}
+
+func (x *PreviewReactionResponse) GetLater() int64 {
+	if x != nil {
+		return x.Later
+	}
+	return 0
+}
+
+func (x *PreviewReactionResponse) GetDefinitions() *ConsistencyObservation {
+	if x != nil {
+		return x.Definitions
+	}
+	return nil
+}
+
 // IndexField describes one key to include in the index expression.
 // Multiple fields produce a composite index.
 type IndexField struct {
@@ -1384,7 +2859,7 @@ type IndexField struct {
 
 func (x *IndexField) Reset() {
 	*x = IndexField{}
-	mi := &file_eventstore_proto_msgTypes[19]
+	mi := &file_eventstore_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1396,7 +2871,7 @@ func (x *IndexField) String() string {
 func (*IndexField) ProtoMessage() {}
 
 func (x *IndexField) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[19]
+	mi := &file_eventstore_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1409,7 +2884,7 @@ func (x *IndexField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexField.ProtoReflect.Descriptor instead.
 func (*IndexField) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{19}
+	return file_eventstore_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *IndexField) GetJsonKey() string {
@@ -1439,7 +2914,7 @@ type IndexCondition struct {
 
 func (x *IndexCondition) Reset() {
 	*x = IndexCondition{}
-	mi := &file_eventstore_proto_msgTypes[20]
+	mi := &file_eventstore_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1451,7 +2926,7 @@ func (x *IndexCondition) String() string {
 func (*IndexCondition) ProtoMessage() {}
 
 func (x *IndexCondition) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[20]
+	mi := &file_eventstore_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1464,7 +2939,7 @@ func (x *IndexCondition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexCondition.ProtoReflect.Descriptor instead.
 func (*IndexCondition) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{20}
+	return file_eventstore_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *IndexCondition) GetKey() string {
@@ -1501,7 +2976,7 @@ type CreateIndexRequest struct {
 
 func (x *CreateIndexRequest) Reset() {
 	*x = CreateIndexRequest{}
-	mi := &file_eventstore_proto_msgTypes[21]
+	mi := &file_eventstore_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1513,7 +2988,7 @@ func (x *CreateIndexRequest) String() string {
 func (*CreateIndexRequest) ProtoMessage() {}
 
 func (x *CreateIndexRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[21]
+	mi := &file_eventstore_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1526,7 +3001,7 @@ func (x *CreateIndexRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateIndexRequest.ProtoReflect.Descriptor instead.
 func (*CreateIndexRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{21}
+	return file_eventstore_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CreateIndexRequest) GetBoundary() string {
@@ -1572,7 +3047,7 @@ type CreateIndexResponse struct {
 
 func (x *CreateIndexResponse) Reset() {
 	*x = CreateIndexResponse{}
-	mi := &file_eventstore_proto_msgTypes[22]
+	mi := &file_eventstore_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1584,7 +3059,7 @@ func (x *CreateIndexResponse) String() string {
 func (*CreateIndexResponse) ProtoMessage() {}
 
 func (x *CreateIndexResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[22]
+	mi := &file_eventstore_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1597,7 +3072,7 @@ func (x *CreateIndexResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateIndexResponse.ProtoReflect.Descriptor instead.
 func (*CreateIndexResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{22}
+	return file_eventstore_proto_rawDescGZIP(), []int{43}
 }
 
 type DropIndexRequest struct {
@@ -1610,7 +3085,7 @@ type DropIndexRequest struct {
 
 func (x *DropIndexRequest) Reset() {
 	*x = DropIndexRequest{}
-	mi := &file_eventstore_proto_msgTypes[23]
+	mi := &file_eventstore_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1622,7 +3097,7 @@ func (x *DropIndexRequest) String() string {
 func (*DropIndexRequest) ProtoMessage() {}
 
 func (x *DropIndexRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[23]
+	mi := &file_eventstore_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1635,7 +3110,7 @@ func (x *DropIndexRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropIndexRequest.ProtoReflect.Descriptor instead.
 func (*DropIndexRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{23}
+	return file_eventstore_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *DropIndexRequest) GetBoundary() string {
@@ -1660,7 +3135,7 @@ type DropIndexResponse struct {
 
 func (x *DropIndexResponse) Reset() {
 	*x = DropIndexResponse{}
-	mi := &file_eventstore_proto_msgTypes[24]
+	mi := &file_eventstore_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1672,7 +3147,7 @@ func (x *DropIndexResponse) String() string {
 func (*DropIndexResponse) ProtoMessage() {}
 
 func (x *DropIndexResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[24]
+	mi := &file_eventstore_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1685,7 +3160,7 @@ func (x *DropIndexResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropIndexResponse.ProtoReflect.Descriptor instead.
 func (*DropIndexResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{24}
+	return file_eventstore_proto_rawDescGZIP(), []int{45}
 }
 
 type IndexDefinition struct {
@@ -1701,7 +3176,7 @@ type IndexDefinition struct {
 
 func (x *IndexDefinition) Reset() {
 	*x = IndexDefinition{}
-	mi := &file_eventstore_proto_msgTypes[25]
+	mi := &file_eventstore_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1713,7 +3188,7 @@ func (x *IndexDefinition) String() string {
 func (*IndexDefinition) ProtoMessage() {}
 
 func (x *IndexDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[25]
+	mi := &file_eventstore_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1726,7 +3201,7 @@ func (x *IndexDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IndexDefinition.ProtoReflect.Descriptor instead.
 func (*IndexDefinition) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{25}
+	return file_eventstore_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *IndexDefinition) GetName() string {
@@ -1773,7 +3248,7 @@ type ListIndexesRequest struct {
 
 func (x *ListIndexesRequest) Reset() {
 	*x = ListIndexesRequest{}
-	mi := &file_eventstore_proto_msgTypes[26]
+	mi := &file_eventstore_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1785,7 +3260,7 @@ func (x *ListIndexesRequest) String() string {
 func (*ListIndexesRequest) ProtoMessage() {}
 
 func (x *ListIndexesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[26]
+	mi := &file_eventstore_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1798,7 +3273,7 @@ func (x *ListIndexesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListIndexesRequest.ProtoReflect.Descriptor instead.
 func (*ListIndexesRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{26}
+	return file_eventstore_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListIndexesRequest) GetBoundary() string {
@@ -1817,7 +3292,7 @@ type ListIndexesResponse struct {
 
 func (x *ListIndexesResponse) Reset() {
 	*x = ListIndexesResponse{}
-	mi := &file_eventstore_proto_msgTypes[27]
+	mi := &file_eventstore_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1829,7 +3304,7 @@ func (x *ListIndexesResponse) String() string {
 func (*ListIndexesResponse) ProtoMessage() {}
 
 func (x *ListIndexesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[27]
+	mi := &file_eventstore_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1842,7 +3317,7 @@ func (x *ListIndexesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListIndexesResponse.ProtoReflect.Descriptor instead.
 func (*ListIndexesResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{27}
+	return file_eventstore_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ListIndexesResponse) GetIndexes() []*IndexDefinition {
@@ -1862,7 +3337,7 @@ type GetIndexRequest struct {
 
 func (x *GetIndexRequest) Reset() {
 	*x = GetIndexRequest{}
-	mi := &file_eventstore_proto_msgTypes[28]
+	mi := &file_eventstore_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1874,7 +3349,7 @@ func (x *GetIndexRequest) String() string {
 func (*GetIndexRequest) ProtoMessage() {}
 
 func (x *GetIndexRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[28]
+	mi := &file_eventstore_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1887,7 +3362,7 @@ func (x *GetIndexRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIndexRequest.ProtoReflect.Descriptor instead.
 func (*GetIndexRequest) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{28}
+	return file_eventstore_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *GetIndexRequest) GetBoundary() string {
@@ -1913,7 +3388,7 @@ type GetIndexResponse struct {
 
 func (x *GetIndexResponse) Reset() {
 	*x = GetIndexResponse{}
-	mi := &file_eventstore_proto_msgTypes[29]
+	mi := &file_eventstore_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1925,7 +3400,7 @@ func (x *GetIndexResponse) String() string {
 func (*GetIndexResponse) ProtoMessage() {}
 
 func (x *GetIndexResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_eventstore_proto_msgTypes[29]
+	mi := &file_eventstore_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1938,7 +3413,7 @@ func (x *GetIndexResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIndexResponse.ProtoReflect.Descriptor instead.
 func (*GetIndexResponse) Descriptor() ([]byte, []int) {
-	return file_eventstore_proto_rawDescGZIP(), []int{29}
+	return file_eventstore_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetIndexResponse) GetIndex() *IndexDefinition {
@@ -1955,37 +3430,53 @@ const file_eventstore_proto_rawDesc = "" +
 	"\x10eventstore.proto\x12\x06orisun\x1a\x1fgoogle/protobuf/timestamp.proto\"^\n" +
 	"\bPosition\x12'\n" +
 	"\x0fcommit_position\x18\x01 \x01(\x03R\x0ecommitPosition\x12)\n" +
-	"\x10prepare_position\x18\x02 \x01(\x03R\x0fpreparePosition\"-\n" +
+	"\x10prepare_position\x18\x02 \x01(\x03R\x0fpreparePosition\"I\n" +
 	"\x03Tag\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\",\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1a\n" +
+	"\boperator\x18\x03 \x01(\tR\boperator\",\n" +
 	"\tCriterion\x12\x1f\n" +
 	"\x04tags\x18\x01 \x03(\v2\v.orisun.TagR\x04tags\"6\n" +
 	"\x05Query\x12-\n" +
-	"\bcriteria\x18\x01 \x03(\v2\x11.orisun.CriterionR\bcriteria\"w\n" +
-	"\vEventToSave\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
+	"\bcriteria\x18\x01 \x03(\v2\x11.orisun.CriterionR\bcriteria\"\x8b\x01\n" +
+	"\vEventToSave\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x02 \x01(\tR\teventType\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\tR\x04data\x12\x1a\n" +
-	"\bmetadata\x18\x04 \x01(\tR\bmetadata\"\xde\x01\n" +
-	"\x05Event\x12\x19\n" +
-	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
+	"\bmetadata\x18\x04 \x01(\tR\bmetadata\x12\x1d\n" +
+	"\n" +
+	"needs_rule\x18\x05 \x01(\bR\tneedsRuleJ\x04\b\x01\x10\x02R\bevent_id\"\xee\x01\n" +
+	"\x05Event\x12\x1d\n" +
 	"\n" +
 	"event_type\x18\x02 \x01(\tR\teventType\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\tR\x04data\x12\x1a\n" +
 	"\bmetadata\x18\x04 \x01(\tR\bmetadata\x12,\n" +
 	"\bposition\x18\x06 \x01(\v2\x10.orisun.PositionR\bposition\x12=\n" +
-	"\fdate_created\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vdateCreated\"B\n" +
+	"\fdate_created\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vdateCreated\x12\x19\n" +
+	"\bwrite_id\x18\b \x01(\tR\awriteIdJ\x04\b\x01\x10\x02R\bevent_id\"]\n" +
 	"\vWriteResult\x123\n" +
-	"\flog_position\x18\x01 \x01(\v2\x10.orisun.PositionR\vlogPosition\"{\n" +
+	"\flog_position\x18\x01 \x01(\v2\x10.orisun.PositionR\vlogPosition\x12\x19\n" +
+	"\bwrite_id\x18\x02 \x01(\tR\awriteId\"k\n" +
+	"\x16ConsistencyObservation\x12#\n" +
+	"\x05query\x18\x01 \x01(\v2\r.orisun.QueryR\x05query\x12,\n" +
+	"\bposition\x18\x02 \x01(\v2\x10.orisun.PositionR\bposition\"{\n" +
 	"\tSaveQuery\x12=\n" +
 	"\x11expected_position\x18\x01 \x01(\v2\x10.orisun.PositionR\x10expectedPosition\x12/\n" +
 	"\vsubsetQuery\x18\x02 \x01(\v2\r.orisun.QueryR\vsubsetQuery\"\x85\x01\n" +
 	"\x11SaveEventsRequest\x12\x1a\n" +
 	"\bboundary\x18\x02 \x01(\tR\bboundary\x12'\n" +
 	"\x05query\x18\x03 \x01(\v2\x11.orisun.SaveQueryR\x05query\x12+\n" +
-	"\x06events\x18\x04 \x03(\v2\x13.orisun.EventToSaveR\x06events\"\xd1\x01\n" +
+	"\x06events\x18\x04 \x03(\v2\x13.orisun.EventToSaveR\x06events\"\xa0\x01\n" +
+	"\x13SaveEventsV2Request\x12\x1a\n" +
+	"\bboundary\x18\x01 \x01(\tR\bboundary\x12+\n" +
+	"\x06events\x18\x02 \x03(\v2\x13.orisun.EventToSaveR\x06events\x12@\n" +
+	"\vconsistency\x18\x03 \x03(\v2\x1e.orisun.ConsistencyObservationR\vconsistency\"O\n" +
+	"\x16GetWriteContextRequest\x12\x1a\n" +
+	"\bboundary\x18\x01 \x01(\tR\bboundary\x12\x19\n" +
+	"\bwrite_id\x18\x02 \x01(\tR\awriteId\"k\n" +
+	"\fWriteContext\x12\x19\n" +
+	"\bwrite_id\x18\x01 \x01(\tR\awriteId\x12@\n" +
+	"\vconsistency\x18\x02 \x03(\v2\x1e.orisun.ConsistencyObservationR\vconsistency\"\xd1\x01\n" +
 	"\x10GetEventsRequest\x12#\n" +
 	"\x05query\x18\x01 \x01(\v2\r.orisun.QueryR\x05query\x125\n" +
 	"\rfrom_position\x18\x02 \x01(\v2\x10.orisun.PositionR\ffromPosition\x12\x14\n" +
@@ -2019,7 +3510,98 @@ const file_eventstore_proto_rawDesc = "" +
 	"\x05event\x18\x02 \x01(\v2\r.orisun.EventR\x05event\"\x93\x01\n" +
 	"\x1bGetLatestByCriteriaResponse\x127\n" +
 	"\aresults\x18\x01 \x03(\v2\x1d.orisun.LatestCriterionResultR\aresults\x12;\n" +
-	"\x10context_position\x18\x02 \x01(\v2\x10.orisun.PositionR\x0fcontextPosition\"Y\n" +
+	"\x10context_position\x18\x02 \x01(\v2\x10.orisun.PositionR\x0fcontextPosition\"\xe8\x02\n" +
+	"\fQueryRequest\x12\x1a\n" +
+	"\bboundary\x18\x01 \x01(\tR\bboundary\x12#\n" +
+	"\x05query\x18\x02 \x01(\v2\r.orisun.QueryR\x05query\x127\n" +
+	"\x0eafter_position\x18\x03 \x01(\v2\x10.orisun.PositionR\rafterPosition\x12/\n" +
+	"\tdirection\x18\x04 \x01(\x0e2\x11.orisun.DirectionR\tdirection\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\rR\x05limit\x120\n" +
+	"\x14latest_per_criterion\x18\x06 \x01(\bR\x12latestPerCriterion\x12\x16\n" +
+	"\x06follow\x18\a \x01(\bR\x06follow\x12'\n" +
+	"\x0fsubscriber_name\x18\b \x01(\tR\x0esubscriberName\x12$\n" +
+	"\x04view\x18\t \x01(\v2\x10.orisun.ViewReadR\x04view\"\xc0\x01\n" +
+	"\bViewRead\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12,\n" +
+	"\border_by\x18\x02 \x03(\v2\x11.orisun.ViewOrderR\aorderBy\x12\x1b\n" +
+	"\tafter_row\x18\x03 \x01(\tR\bafterRow\x12*\n" +
+	"\areached\x18\x04 \x01(\v2\x10.orisun.PositionR\areached\x12)\n" +
+	"\x06totals\x18\x05 \x03(\v2\x11.orisun.ViewTotalR\x06totals\"A\n" +
+	"\tViewOrder\x12\x14\n" +
+	"\x05field\x18\x01 \x01(\tR\x05field\x12\x1e\n" +
+	"\n" +
+	"descending\x18\x02 \x01(\bR\n" +
+	"descending\"R\n" +
+	"\tViewTotal\x12#\n" +
+	"\x05query\x18\x01 \x01(\v2\r.orisun.QueryR\x05query\x12\x10\n" +
+	"\x03sum\x18\x02 \x01(\tR\x03sum\x12\x0e\n" +
+	"\x02by\x18\x03 \x01(\tR\x02by\"5\n" +
+	"\aViewRow\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\tR\x04data\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\"_\n" +
+	"\x0fViewTotalResult\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\rR\x05total\x12\x0e\n" +
+	"\x02by\x18\x02 \x01(\tR\x02by\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\x12\x10\n" +
+	"\x03sum\x18\x04 \x01(\tR\x03sum\"2\n" +
+	"\vLatestMatch\x12#\n" +
+	"\x05event\x18\x01 \x01(\v2\r.orisun.EventR\x05event\"\x86\x02\n" +
+	"\rQueryResponse\x12%\n" +
+	"\x05event\x18\x01 \x01(\v2\r.orisun.EventH\x00R\x05event\x12-\n" +
+	"\x06latest\x18\x02 \x01(\v2\x13.orisun.LatestMatchH\x00R\x06latest\x12=\n" +
+	"\x10context_position\x18\x03 \x01(\v2\x10.orisun.PositionH\x00R\x0fcontextPosition\x12#\n" +
+	"\x03row\x18\x04 \x01(\v2\x0f.orisun.ViewRowH\x00R\x03row\x12/\n" +
+	"\x05total\x18\x05 \x01(\v2\x17.orisun.ViewTotalResultH\x00R\x05totalB\n" +
+	"\n" +
+	"\bresponse\":\n" +
+	"\fMissingIndex\x12*\n" +
+	"\x06fields\x18\x01 \x03(\v2\x12.orisun.IndexFieldR\x06fields\"e\n" +
+	"\x11DryRunRuleRequest\x12\x1a\n" +
+	"\bboundary\x18\x01 \x01(\tR\bboundary\x12\x1e\n" +
+	"\n" +
+	"definition\x18\x02 \x01(\tR\n" +
+	"definition\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\"U\n" +
+	"\rRuleViolation\x12,\n" +
+	"\bposition\x18\x01 \x01(\v2\x10.orisun.PositionR\bposition\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xe9\x01\n" +
+	"\x12DryRunRuleResponse\x12\x1c\n" +
+	"\tevaluated\x18\x01 \x01(\x03R\tevaluated\x12\x1a\n" +
+	"\brejected\x18\x02 \x01(\x03R\brejected\x125\n" +
+	"\n" +
+	"violations\x18\x03 \x03(\v2\x15.orisun.RuleViolationR\n" +
+	"violations\x12#\n" +
+	"\runseen_fields\x18\x04 \x03(\tR\funseenFields\x12=\n" +
+	"\x0fmissing_indexes\x18\x05 \x03(\v2\x14.orisun.MissingIndexR\x0emissingIndexes\"f\n" +
+	"\x12PreviewViewRequest\x12\x1a\n" +
+	"\bboundary\x18\x01 \x01(\tR\bboundary\x12\x1e\n" +
+	"\n" +
+	"definition\x18\x02 \x01(\tR\n" +
+	"definition\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\"\xda\x01\n" +
+	"\x13PreviewViewResponse\x12\x12\n" +
+	"\x04rows\x18\x01 \x03(\tR\x04rows\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x03R\x05count\x12\x18\n" +
+	"\afailure\x18\x03 \x01(\tR\afailure\x12=\n" +
+	"\x0fmissing_indexes\x18\x04 \x03(\v2\x14.orisun.MissingIndexR\x0emissingIndexes\x12@\n" +
+	"\vdefinitions\x18\x05 \x01(\v2\x1e.orisun.ConsistencyObservationR\vdefinitions\"j\n" +
+	"\x16PreviewReactionRequest\x12\x1a\n" +
+	"\bboundary\x18\x01 \x01(\tR\bboundary\x12\x1e\n" +
+	"\n" +
+	"definition\x18\x02 \x01(\tR\n" +
+	"definition\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\"q\n" +
+	"\x10PreviewedRequest\x12\x10\n" +
+	"\x03row\x18\x01 \x01(\tR\x03row\x12\x1d\n" +
+	"\n" +
+	"event_type\x18\x02 \x01(\tR\teventType\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\tR\x04data\x12\x18\n" +
+	"\aproblem\x18\x04 \x01(\tR\aproblem\"\xb9\x01\n" +
+	"\x17PreviewReactionResponse\x124\n" +
+	"\brequests\x18\x01 \x03(\v2\x18.orisun.PreviewedRequestR\brequests\x12\x10\n" +
+	"\x03due\x18\x02 \x01(\x03R\x03due\x12\x14\n" +
+	"\x05later\x18\x03 \x01(\x03R\x05later\x12@\n" +
+	"\vdefinitions\x18\x04 \x01(\v2\x1e.orisun.ConsistencyObservationR\vdefinitions\"Y\n" +
 	"\n" +
 	"IndexField\x12\x19\n" +
 	"\bjson_key\x18\x01 \x01(\tR\ajsonKey\x120\n" +
@@ -2061,19 +3643,20 @@ const file_eventstore_proto_rawDesc = "" +
 	"\x05index\x18\x01 \x01(\v2\x17.orisun.IndexDefinitionR\x05index*\x1e\n" +
 	"\tDirection\x12\a\n" +
 	"\x03ASC\x10\x00\x12\b\n" +
-	"\x04DESC\x10\x01*\x8d\x01\n" +
+	"\x04DESC\x10\x01*q\n" +
 	"\x0eStorageBackend\x12\x1f\n" +
 	"\x1bSTORAGE_BACKEND_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18STORAGE_BACKEND_POSTGRES\x10\x01\x12\x1a\n" +
-	"\x16STORAGE_BACKEND_SQLITE\x10\x02\x12 \n" +
-	"\x1cSTORAGE_BACKEND_FOUNDATIONDB\x10\x03*\x89\x02\n" +
+	"\x16STORAGE_BACKEND_SQLITE\x10\x02\"\x04\b\x03\x10\x03*\xc9\x02\n" +
 	"\x10ServerCapability\x12!\n" +
 	"\x1dSERVER_CAPABILITY_UNSPECIFIED\x10\x00\x121\n" +
 	"-SERVER_CAPABILITY_COMMAND_CONTEXT_CONSISTENCY\x10\x01\x12,\n" +
 	"(SERVER_CAPABILITY_CATCH_UP_SUBSCRIPTIONS\x10\x02\x12&\n" +
 	"\"SERVER_CAPABILITY_INDEX_MANAGEMENT\x10\x03\x12&\n" +
 	"\"SERVER_CAPABILITY_BOUNDARY_CATALOG\x10\x04\x12!\n" +
-	"\x1dSERVER_CAPABILITY_GRPC_HEALTH\x10\x05*@\n" +
+	"\x1dSERVER_CAPABILITY_GRPC_HEALTH\x10\x05\x12\x1b\n" +
+	"\x17SERVER_CAPABILITY_QUERY\x10\x06\x12!\n" +
+	"\x1dSERVER_CAPABILITY_DEFINITIONS\x10\a*@\n" +
 	"\tValueType\x12\b\n" +
 	"\x04TEXT\x10\x00\x12\v\n" +
 	"\aNUMERIC\x10\x01\x12\v\n" +
@@ -2086,14 +3669,19 @@ const file_eventstore_proto_rawDesc = "" +
 	"IndexState\x12\x1b\n" +
 	"\x17INDEX_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14INDEX_STATE_BUILDING\x10\x01\x12\x15\n" +
-	"\x11INDEX_STATE_READY\x10\x022\xec\x05\n" +
+	"\x11INDEX_STATE_READY\x10\x022\xdc\b\n" +
 	"\n" +
-	"EventStore\x12>\n" +
-	"\n" +
-	"SaveEvents\x12\x19.orisun.SaveEventsRequest\x1a\x13.orisun.WriteResult\"\x00\x12B\n" +
+	"EventStore\x12B\n" +
+	"\fSaveEventsV2\x12\x1b.orisun.SaveEventsV2Request\x1a\x13.orisun.WriteResult\"\x00\x12I\n" +
+	"\x0fGetWriteContext\x12\x1e.orisun.GetWriteContextRequest\x1a\x14.orisun.WriteContext\"\x00\x12B\n" +
 	"\tGetEvents\x12\x18.orisun.GetEventsRequest\x1a\x19.orisun.GetEventsResponse\"\x00\x12`\n" +
 	"\x13GetLatestByCriteria\x12\".orisun.GetLatestByCriteriaRequest\x1a#.orisun.GetLatestByCriteriaResponse\"\x00\x12Z\n" +
-	"\x18CatchUpSubscribeToEvents\x12+.orisun.CatchUpSubscribeToEventStoreRequest\x1a\r.orisun.Event\"\x000\x01\x123\n" +
+	"\x18CatchUpSubscribeToEvents\x12+.orisun.CatchUpSubscribeToEventStoreRequest\x1a\r.orisun.Event\"\x000\x01\x128\n" +
+	"\x05Query\x12\x14.orisun.QueryRequest\x1a\x15.orisun.QueryResponse\"\x000\x01\x12E\n" +
+	"\n" +
+	"DryRunRule\x12\x19.orisun.DryRunRuleRequest\x1a\x1a.orisun.DryRunRuleResponse\"\x00\x12H\n" +
+	"\vPreviewView\x12\x1a.orisun.PreviewViewRequest\x1a\x1b.orisun.PreviewViewResponse\"\x00\x12T\n" +
+	"\x0fPreviewReaction\x12\x1e.orisun.PreviewReactionRequest\x1a\x1f.orisun.PreviewReactionResponse\"\x00\x123\n" +
 	"\x04Ping\x12\x13.orisun.PingRequest\x1a\x14.orisun.PingResponse\"\x00\x12N\n" +
 	"\rGetServerInfo\x12\x1c.orisun.GetServerInfoRequest\x1a\x1d.orisun.GetServerInfoResponse\"\x00\x12H\n" +
 	"\vCreateIndex\x12\x1a.orisun.CreateIndexRequest\x1a\x1b.orisun.CreateIndexResponse\"\x00\x12B\n" +
@@ -2115,7 +3703,7 @@ func file_eventstore_proto_rawDescGZIP() []byte {
 }
 
 var file_eventstore_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_eventstore_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_eventstore_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_eventstore_proto_goTypes = []any{
 	(Direction)(0),                              // 0: orisun.Direction
 	(StorageBackend)(0),                         // 1: orisun.StorageBackend
@@ -2130,89 +3718,147 @@ var file_eventstore_proto_goTypes = []any{
 	(*EventToSave)(nil),                         // 10: orisun.EventToSave
 	(*Event)(nil),                               // 11: orisun.Event
 	(*WriteResult)(nil),                         // 12: orisun.WriteResult
-	(*SaveQuery)(nil),                           // 13: orisun.SaveQuery
-	(*SaveEventsRequest)(nil),                   // 14: orisun.SaveEventsRequest
-	(*GetEventsRequest)(nil),                    // 15: orisun.GetEventsRequest
-	(*GetEventsResponse)(nil),                   // 16: orisun.GetEventsResponse
-	(*CatchUpSubscribeToEventStoreRequest)(nil), // 17: orisun.CatchUpSubscribeToEventStoreRequest
-	(*PingRequest)(nil),                         // 18: orisun.PingRequest
-	(*PingResponse)(nil),                        // 19: orisun.PingResponse
-	(*GetServerInfoRequest)(nil),                // 20: orisun.GetServerInfoRequest
-	(*GetServerInfoResponse)(nil),               // 21: orisun.GetServerInfoResponse
-	(*GetLatestByCriteriaRequest)(nil),          // 22: orisun.GetLatestByCriteriaRequest
-	(*LatestCriterionResult)(nil),               // 23: orisun.LatestCriterionResult
-	(*GetLatestByCriteriaResponse)(nil),         // 24: orisun.GetLatestByCriteriaResponse
-	(*IndexField)(nil),                          // 25: orisun.IndexField
-	(*IndexCondition)(nil),                      // 26: orisun.IndexCondition
-	(*CreateIndexRequest)(nil),                  // 27: orisun.CreateIndexRequest
-	(*CreateIndexResponse)(nil),                 // 28: orisun.CreateIndexResponse
-	(*DropIndexRequest)(nil),                    // 29: orisun.DropIndexRequest
-	(*DropIndexResponse)(nil),                   // 30: orisun.DropIndexResponse
-	(*IndexDefinition)(nil),                     // 31: orisun.IndexDefinition
-	(*ListIndexesRequest)(nil),                  // 32: orisun.ListIndexesRequest
-	(*ListIndexesResponse)(nil),                 // 33: orisun.ListIndexesResponse
-	(*GetIndexRequest)(nil),                     // 34: orisun.GetIndexRequest
-	(*GetIndexResponse)(nil),                    // 35: orisun.GetIndexResponse
-	(*timestamppb.Timestamp)(nil),               // 36: google.protobuf.Timestamp
+	(*ConsistencyObservation)(nil),              // 13: orisun.ConsistencyObservation
+	(*SaveQuery)(nil),                           // 14: orisun.SaveQuery
+	(*SaveEventsRequest)(nil),                   // 15: orisun.SaveEventsRequest
+	(*SaveEventsV2Request)(nil),                 // 16: orisun.SaveEventsV2Request
+	(*GetWriteContextRequest)(nil),              // 17: orisun.GetWriteContextRequest
+	(*WriteContext)(nil),                        // 18: orisun.WriteContext
+	(*GetEventsRequest)(nil),                    // 19: orisun.GetEventsRequest
+	(*GetEventsResponse)(nil),                   // 20: orisun.GetEventsResponse
+	(*CatchUpSubscribeToEventStoreRequest)(nil), // 21: orisun.CatchUpSubscribeToEventStoreRequest
+	(*PingRequest)(nil),                         // 22: orisun.PingRequest
+	(*PingResponse)(nil),                        // 23: orisun.PingResponse
+	(*GetServerInfoRequest)(nil),                // 24: orisun.GetServerInfoRequest
+	(*GetServerInfoResponse)(nil),               // 25: orisun.GetServerInfoResponse
+	(*GetLatestByCriteriaRequest)(nil),          // 26: orisun.GetLatestByCriteriaRequest
+	(*LatestCriterionResult)(nil),               // 27: orisun.LatestCriterionResult
+	(*GetLatestByCriteriaResponse)(nil),         // 28: orisun.GetLatestByCriteriaResponse
+	(*QueryRequest)(nil),                        // 29: orisun.QueryRequest
+	(*ViewRead)(nil),                            // 30: orisun.ViewRead
+	(*ViewOrder)(nil),                           // 31: orisun.ViewOrder
+	(*ViewTotal)(nil),                           // 32: orisun.ViewTotal
+	(*ViewRow)(nil),                             // 33: orisun.ViewRow
+	(*ViewTotalResult)(nil),                     // 34: orisun.ViewTotalResult
+	(*LatestMatch)(nil),                         // 35: orisun.LatestMatch
+	(*QueryResponse)(nil),                       // 36: orisun.QueryResponse
+	(*MissingIndex)(nil),                        // 37: orisun.MissingIndex
+	(*DryRunRuleRequest)(nil),                   // 38: orisun.DryRunRuleRequest
+	(*RuleViolation)(nil),                       // 39: orisun.RuleViolation
+	(*DryRunRuleResponse)(nil),                  // 40: orisun.DryRunRuleResponse
+	(*PreviewViewRequest)(nil),                  // 41: orisun.PreviewViewRequest
+	(*PreviewViewResponse)(nil),                 // 42: orisun.PreviewViewResponse
+	(*PreviewReactionRequest)(nil),              // 43: orisun.PreviewReactionRequest
+	(*PreviewedRequest)(nil),                    // 44: orisun.PreviewedRequest
+	(*PreviewReactionResponse)(nil),             // 45: orisun.PreviewReactionResponse
+	(*IndexField)(nil),                          // 46: orisun.IndexField
+	(*IndexCondition)(nil),                      // 47: orisun.IndexCondition
+	(*CreateIndexRequest)(nil),                  // 48: orisun.CreateIndexRequest
+	(*CreateIndexResponse)(nil),                 // 49: orisun.CreateIndexResponse
+	(*DropIndexRequest)(nil),                    // 50: orisun.DropIndexRequest
+	(*DropIndexResponse)(nil),                   // 51: orisun.DropIndexResponse
+	(*IndexDefinition)(nil),                     // 52: orisun.IndexDefinition
+	(*ListIndexesRequest)(nil),                  // 53: orisun.ListIndexesRequest
+	(*ListIndexesResponse)(nil),                 // 54: orisun.ListIndexesResponse
+	(*GetIndexRequest)(nil),                     // 55: orisun.GetIndexRequest
+	(*GetIndexResponse)(nil),                    // 56: orisun.GetIndexResponse
+	(*timestamppb.Timestamp)(nil),               // 57: google.protobuf.Timestamp
 }
 var file_eventstore_proto_depIdxs = []int32{
 	7,  // 0: orisun.Criterion.tags:type_name -> orisun.Tag
 	8,  // 1: orisun.Query.criteria:type_name -> orisun.Criterion
 	6,  // 2: orisun.Event.position:type_name -> orisun.Position
-	36, // 3: orisun.Event.date_created:type_name -> google.protobuf.Timestamp
+	57, // 3: orisun.Event.date_created:type_name -> google.protobuf.Timestamp
 	6,  // 4: orisun.WriteResult.log_position:type_name -> orisun.Position
-	6,  // 5: orisun.SaveQuery.expected_position:type_name -> orisun.Position
-	9,  // 6: orisun.SaveQuery.subsetQuery:type_name -> orisun.Query
-	13, // 7: orisun.SaveEventsRequest.query:type_name -> orisun.SaveQuery
-	10, // 8: orisun.SaveEventsRequest.events:type_name -> orisun.EventToSave
-	9,  // 9: orisun.GetEventsRequest.query:type_name -> orisun.Query
-	6,  // 10: orisun.GetEventsRequest.from_position:type_name -> orisun.Position
-	0,  // 11: orisun.GetEventsRequest.direction:type_name -> orisun.Direction
-	11, // 12: orisun.GetEventsResponse.events:type_name -> orisun.Event
-	6,  // 13: orisun.CatchUpSubscribeToEventStoreRequest.after_position:type_name -> orisun.Position
-	9,  // 14: orisun.CatchUpSubscribeToEventStoreRequest.query:type_name -> orisun.Query
-	1,  // 15: orisun.GetServerInfoResponse.backend:type_name -> orisun.StorageBackend
-	2,  // 16: orisun.GetServerInfoResponse.capabilities:type_name -> orisun.ServerCapability
-	8,  // 17: orisun.GetLatestByCriteriaRequest.criteria:type_name -> orisun.Criterion
-	8,  // 18: orisun.LatestCriterionResult.criterion:type_name -> orisun.Criterion
-	11, // 19: orisun.LatestCriterionResult.event:type_name -> orisun.Event
-	23, // 20: orisun.GetLatestByCriteriaResponse.results:type_name -> orisun.LatestCriterionResult
-	6,  // 21: orisun.GetLatestByCriteriaResponse.context_position:type_name -> orisun.Position
-	3,  // 22: orisun.IndexField.value_type:type_name -> orisun.ValueType
-	25, // 23: orisun.CreateIndexRequest.fields:type_name -> orisun.IndexField
-	26, // 24: orisun.CreateIndexRequest.conditions:type_name -> orisun.IndexCondition
-	4,  // 25: orisun.CreateIndexRequest.condition_combinator:type_name -> orisun.ConditionCombinator
-	25, // 26: orisun.IndexDefinition.fields:type_name -> orisun.IndexField
-	26, // 27: orisun.IndexDefinition.conditions:type_name -> orisun.IndexCondition
-	4,  // 28: orisun.IndexDefinition.condition_combinator:type_name -> orisun.ConditionCombinator
-	5,  // 29: orisun.IndexDefinition.state:type_name -> orisun.IndexState
-	31, // 30: orisun.ListIndexesResponse.indexes:type_name -> orisun.IndexDefinition
-	31, // 31: orisun.GetIndexResponse.index:type_name -> orisun.IndexDefinition
-	14, // 32: orisun.EventStore.SaveEvents:input_type -> orisun.SaveEventsRequest
-	15, // 33: orisun.EventStore.GetEvents:input_type -> orisun.GetEventsRequest
-	22, // 34: orisun.EventStore.GetLatestByCriteria:input_type -> orisun.GetLatestByCriteriaRequest
-	17, // 35: orisun.EventStore.CatchUpSubscribeToEvents:input_type -> orisun.CatchUpSubscribeToEventStoreRequest
-	18, // 36: orisun.EventStore.Ping:input_type -> orisun.PingRequest
-	20, // 37: orisun.EventStore.GetServerInfo:input_type -> orisun.GetServerInfoRequest
-	27, // 38: orisun.EventStore.CreateIndex:input_type -> orisun.CreateIndexRequest
-	29, // 39: orisun.EventStore.DropIndex:input_type -> orisun.DropIndexRequest
-	32, // 40: orisun.EventStore.ListIndexes:input_type -> orisun.ListIndexesRequest
-	34, // 41: orisun.EventStore.GetIndex:input_type -> orisun.GetIndexRequest
-	12, // 42: orisun.EventStore.SaveEvents:output_type -> orisun.WriteResult
-	16, // 43: orisun.EventStore.GetEvents:output_type -> orisun.GetEventsResponse
-	24, // 44: orisun.EventStore.GetLatestByCriteria:output_type -> orisun.GetLatestByCriteriaResponse
-	11, // 45: orisun.EventStore.CatchUpSubscribeToEvents:output_type -> orisun.Event
-	19, // 46: orisun.EventStore.Ping:output_type -> orisun.PingResponse
-	21, // 47: orisun.EventStore.GetServerInfo:output_type -> orisun.GetServerInfoResponse
-	28, // 48: orisun.EventStore.CreateIndex:output_type -> orisun.CreateIndexResponse
-	30, // 49: orisun.EventStore.DropIndex:output_type -> orisun.DropIndexResponse
-	33, // 50: orisun.EventStore.ListIndexes:output_type -> orisun.ListIndexesResponse
-	35, // 51: orisun.EventStore.GetIndex:output_type -> orisun.GetIndexResponse
-	42, // [42:52] is the sub-list for method output_type
-	32, // [32:42] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	9,  // 5: orisun.ConsistencyObservation.query:type_name -> orisun.Query
+	6,  // 6: orisun.ConsistencyObservation.position:type_name -> orisun.Position
+	6,  // 7: orisun.SaveQuery.expected_position:type_name -> orisun.Position
+	9,  // 8: orisun.SaveQuery.subsetQuery:type_name -> orisun.Query
+	14, // 9: orisun.SaveEventsRequest.query:type_name -> orisun.SaveQuery
+	10, // 10: orisun.SaveEventsRequest.events:type_name -> orisun.EventToSave
+	10, // 11: orisun.SaveEventsV2Request.events:type_name -> orisun.EventToSave
+	13, // 12: orisun.SaveEventsV2Request.consistency:type_name -> orisun.ConsistencyObservation
+	13, // 13: orisun.WriteContext.consistency:type_name -> orisun.ConsistencyObservation
+	9,  // 14: orisun.GetEventsRequest.query:type_name -> orisun.Query
+	6,  // 15: orisun.GetEventsRequest.from_position:type_name -> orisun.Position
+	0,  // 16: orisun.GetEventsRequest.direction:type_name -> orisun.Direction
+	11, // 17: orisun.GetEventsResponse.events:type_name -> orisun.Event
+	6,  // 18: orisun.CatchUpSubscribeToEventStoreRequest.after_position:type_name -> orisun.Position
+	9,  // 19: orisun.CatchUpSubscribeToEventStoreRequest.query:type_name -> orisun.Query
+	1,  // 20: orisun.GetServerInfoResponse.backend:type_name -> orisun.StorageBackend
+	2,  // 21: orisun.GetServerInfoResponse.capabilities:type_name -> orisun.ServerCapability
+	8,  // 22: orisun.GetLatestByCriteriaRequest.criteria:type_name -> orisun.Criterion
+	8,  // 23: orisun.LatestCriterionResult.criterion:type_name -> orisun.Criterion
+	11, // 24: orisun.LatestCriterionResult.event:type_name -> orisun.Event
+	27, // 25: orisun.GetLatestByCriteriaResponse.results:type_name -> orisun.LatestCriterionResult
+	6,  // 26: orisun.GetLatestByCriteriaResponse.context_position:type_name -> orisun.Position
+	9,  // 27: orisun.QueryRequest.query:type_name -> orisun.Query
+	6,  // 28: orisun.QueryRequest.after_position:type_name -> orisun.Position
+	0,  // 29: orisun.QueryRequest.direction:type_name -> orisun.Direction
+	30, // 30: orisun.QueryRequest.view:type_name -> orisun.ViewRead
+	31, // 31: orisun.ViewRead.order_by:type_name -> orisun.ViewOrder
+	6,  // 32: orisun.ViewRead.reached:type_name -> orisun.Position
+	32, // 33: orisun.ViewRead.totals:type_name -> orisun.ViewTotal
+	9,  // 34: orisun.ViewTotal.query:type_name -> orisun.Query
+	11, // 35: orisun.LatestMatch.event:type_name -> orisun.Event
+	11, // 36: orisun.QueryResponse.event:type_name -> orisun.Event
+	35, // 37: orisun.QueryResponse.latest:type_name -> orisun.LatestMatch
+	6,  // 38: orisun.QueryResponse.context_position:type_name -> orisun.Position
+	33, // 39: orisun.QueryResponse.row:type_name -> orisun.ViewRow
+	34, // 40: orisun.QueryResponse.total:type_name -> orisun.ViewTotalResult
+	46, // 41: orisun.MissingIndex.fields:type_name -> orisun.IndexField
+	6,  // 42: orisun.RuleViolation.position:type_name -> orisun.Position
+	39, // 43: orisun.DryRunRuleResponse.violations:type_name -> orisun.RuleViolation
+	37, // 44: orisun.DryRunRuleResponse.missing_indexes:type_name -> orisun.MissingIndex
+	37, // 45: orisun.PreviewViewResponse.missing_indexes:type_name -> orisun.MissingIndex
+	13, // 46: orisun.PreviewViewResponse.definitions:type_name -> orisun.ConsistencyObservation
+	44, // 47: orisun.PreviewReactionResponse.requests:type_name -> orisun.PreviewedRequest
+	13, // 48: orisun.PreviewReactionResponse.definitions:type_name -> orisun.ConsistencyObservation
+	3,  // 49: orisun.IndexField.value_type:type_name -> orisun.ValueType
+	46, // 50: orisun.CreateIndexRequest.fields:type_name -> orisun.IndexField
+	47, // 51: orisun.CreateIndexRequest.conditions:type_name -> orisun.IndexCondition
+	4,  // 52: orisun.CreateIndexRequest.condition_combinator:type_name -> orisun.ConditionCombinator
+	46, // 53: orisun.IndexDefinition.fields:type_name -> orisun.IndexField
+	47, // 54: orisun.IndexDefinition.conditions:type_name -> orisun.IndexCondition
+	4,  // 55: orisun.IndexDefinition.condition_combinator:type_name -> orisun.ConditionCombinator
+	5,  // 56: orisun.IndexDefinition.state:type_name -> orisun.IndexState
+	52, // 57: orisun.ListIndexesResponse.indexes:type_name -> orisun.IndexDefinition
+	52, // 58: orisun.GetIndexResponse.index:type_name -> orisun.IndexDefinition
+	16, // 59: orisun.EventStore.SaveEventsV2:input_type -> orisun.SaveEventsV2Request
+	17, // 60: orisun.EventStore.GetWriteContext:input_type -> orisun.GetWriteContextRequest
+	19, // 61: orisun.EventStore.GetEvents:input_type -> orisun.GetEventsRequest
+	26, // 62: orisun.EventStore.GetLatestByCriteria:input_type -> orisun.GetLatestByCriteriaRequest
+	21, // 63: orisun.EventStore.CatchUpSubscribeToEvents:input_type -> orisun.CatchUpSubscribeToEventStoreRequest
+	29, // 64: orisun.EventStore.Query:input_type -> orisun.QueryRequest
+	38, // 65: orisun.EventStore.DryRunRule:input_type -> orisun.DryRunRuleRequest
+	41, // 66: orisun.EventStore.PreviewView:input_type -> orisun.PreviewViewRequest
+	43, // 67: orisun.EventStore.PreviewReaction:input_type -> orisun.PreviewReactionRequest
+	22, // 68: orisun.EventStore.Ping:input_type -> orisun.PingRequest
+	24, // 69: orisun.EventStore.GetServerInfo:input_type -> orisun.GetServerInfoRequest
+	48, // 70: orisun.EventStore.CreateIndex:input_type -> orisun.CreateIndexRequest
+	50, // 71: orisun.EventStore.DropIndex:input_type -> orisun.DropIndexRequest
+	53, // 72: orisun.EventStore.ListIndexes:input_type -> orisun.ListIndexesRequest
+	55, // 73: orisun.EventStore.GetIndex:input_type -> orisun.GetIndexRequest
+	12, // 74: orisun.EventStore.SaveEventsV2:output_type -> orisun.WriteResult
+	18, // 75: orisun.EventStore.GetWriteContext:output_type -> orisun.WriteContext
+	20, // 76: orisun.EventStore.GetEvents:output_type -> orisun.GetEventsResponse
+	28, // 77: orisun.EventStore.GetLatestByCriteria:output_type -> orisun.GetLatestByCriteriaResponse
+	11, // 78: orisun.EventStore.CatchUpSubscribeToEvents:output_type -> orisun.Event
+	36, // 79: orisun.EventStore.Query:output_type -> orisun.QueryResponse
+	40, // 80: orisun.EventStore.DryRunRule:output_type -> orisun.DryRunRuleResponse
+	42, // 81: orisun.EventStore.PreviewView:output_type -> orisun.PreviewViewResponse
+	45, // 82: orisun.EventStore.PreviewReaction:output_type -> orisun.PreviewReactionResponse
+	23, // 83: orisun.EventStore.Ping:output_type -> orisun.PingResponse
+	25, // 84: orisun.EventStore.GetServerInfo:output_type -> orisun.GetServerInfoResponse
+	49, // 85: orisun.EventStore.CreateIndex:output_type -> orisun.CreateIndexResponse
+	51, // 86: orisun.EventStore.DropIndex:output_type -> orisun.DropIndexResponse
+	54, // 87: orisun.EventStore.ListIndexes:output_type -> orisun.ListIndexesResponse
+	56, // 88: orisun.EventStore.GetIndex:output_type -> orisun.GetIndexResponse
+	74, // [74:89] is the sub-list for method output_type
+	59, // [59:74] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_eventstore_proto_init() }
@@ -2220,13 +3866,20 @@ func file_eventstore_proto_init() {
 	if File_eventstore_proto != nil {
 		return
 	}
+	file_eventstore_proto_msgTypes[30].OneofWrappers = []any{
+		(*QueryResponse_Event)(nil),
+		(*QueryResponse_Latest)(nil),
+		(*QueryResponse_ContextPosition)(nil),
+		(*QueryResponse_Row)(nil),
+		(*QueryResponse_Total)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_eventstore_proto_rawDesc), len(file_eventstore_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   30,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
