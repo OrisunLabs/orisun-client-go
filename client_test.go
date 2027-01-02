@@ -295,6 +295,11 @@ func TestExtractVersionNumbers(t *testing.T) {
 	assert.Equal(t, int64(5), expected)
 	assert.Equal(t, int64(7), actual)
 
+	expected, actual, err = ExtractVersionNumbers("Expected (-1, -1), Actual (7, 8)")
+	assert.NoError(t, err)
+	assert.Equal(t, int64(-1), expected)
+	assert.Equal(t, int64(7), actual)
+
 	_, _, err = ExtractVersionNumbers("No version info")
 	assert.Error(t, err)
 }

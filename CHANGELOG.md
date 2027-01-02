@@ -4,6 +4,12 @@ All notable changes to the Orisun Go client will be documented in this file.
 
 ## Unreleased
 
+- Added `Query`, which reads pages, the latest match of each criterion, and the
+  rows of views, and follows new events.
+- Added `DryRunRule`, `PreviewView`, and `PreviewReaction`, and `NeedsRule` on
+  events to save. They need Orisun v0.19.0 or later.
+- Fixed save conflicts: they are now an `OptimisticConcurrencyException`, as
+  documented. Before, `errors.As` never found one.
 - **Breaking:** removed `WithCredentials`, `ClientBuilder.WithBasicAuth`,
   `TokenCache`, and `CreateBasicAuthCredentials`. The server no longer
   authenticates requests; use network controls or mutual TLS through

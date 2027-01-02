@@ -325,12 +325,12 @@ func (v *RequestValidator) ValidateDropIndexRequest(request *eventstore.DropInde
 	return nil
 }
 
-// ExtractVersionNumbers extracts expected and actual version numbers from an error message
-func ExtractVersionNumbers(errorMsg string) (expected, actual int64, err error) {
-	// Define the regex pattern to match "Expected X, Actual Y"
-	pattern := regexp.MustCompile(`Expected\s+(\d+),\s+Actual\s+(\d+)`)
+var conflictPositions = regexp.MustCompile(`Expected\s+\(?(-?\d+)(?:,\s*-?\d+\))?,\s+Actual\s+\(?(-?\d+)`)
 
-	matches := pattern.FindStringSubmatch(errorMsg)
+// ExtractVersionNumbers extracts the expected and actual commit positions from the
+// message of a conflict, such as "Expected (5, 5), Actual (7, 7)".
+func ExtractVersionNumbers(errorMsg string) (expected, actual int64, err error) {
+	matches := conflictPositions.FindStringSubmatch(errorMsg)
 	if len(matches) != 3 {
 		return 0, 0, fmt.Errorf("could not extract version numbers from error message: %s", errorMsg)
 	}

@@ -153,13 +153,18 @@ func NewOptimisticConcurrencyExceptionWithCause(message string, expectedVersion,
 	}
 }
 
+// Unwrap returns the general client error, so that errors.As finds it too.
+func (e *OptimisticConcurrencyException) Unwrap() error {
+	return e.OrisunException
+}
+
 // Error implements the error interface
 func (e *OptimisticConcurrencyException) Error() string {
 	return fmt.Sprintf("%s (Expected version: %d, Actual version: %d)",
 		e.OrisunException.Error(), e.expectedVersion, e.actualVersion)
 }
 
-// GetExpectedVersion returns the expected version
+// GetExpectedVersion returns the expected commit position, or -1 if it is unknown.
 func (e *OptimisticConcurrencyException) GetExpectedVersion() int64 {
 	return e.expectedVersion
 }
@@ -169,7 +174,7 @@ func (e *OptimisticConcurrencyException) ExpectedVersion() int64 {
 	return e.expectedVersion
 }
 
-// GetActualVersion returns the actual version
+// GetActualVersion returns the actual commit position, or -1 if it is unknown.
 func (e *OptimisticConcurrencyException) GetActualVersion() int64 {
 	return e.actualVersion
 }

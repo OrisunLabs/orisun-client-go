@@ -135,6 +135,35 @@ expectedPosition := resp.ContextPosition
 _ = expectedPosition
 ```
 
+## Query
+
+`Query` reads pages, the latest match of each criterion, or the rows of a view. With `Follow`, it
+delivers new events until `ctx` ends. It needs Orisun v0.19.0 or later.
+
+```go
+err := client.Query(ctx, &eventstore.QueryRequest{
+	Boundary: "bank",
+	Limit:    20,
+	View: &eventstore.ViewRead{
+		Name:    "accounts",
+		OrderBy: []*eventstore.ViewOrder{{Field: "opened_on", Descending: true}},
+	},
+}, func(response *eventstore.QueryResponse) error {
+	if row := response.GetRow(); row != nil {
+		fmt.Println(row.Data)
+	}
+	return nil
+})
+```
+
+An error from the handler stops the query, and `Query` returns it.
+
+`DryRunRule`, `PreviewView`, and `PreviewReaction` show what a definition would do without saving it.
+Set `Limit` to get violations, rows, or requests, and not only their number.
+
+Set `NeedsRule` on an event to have the save refused unless a rule applies to it. Earlier servers
+ignore it, so check that `GetServerInfo` reports `SERVER_CAPABILITY_DEFINITIONS` first.
+
 ## Subscriptions
 
 ```go
@@ -283,11 +312,11 @@ To regenerate protobuf files from the `protos` submodule:
 git submodule update --init --recursive
 protoc -I protos \
   --go_out=eventstore --go_opt=paths=source_relative \
-  '--go_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
-  '--go_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
+  '--go_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
+  '--go_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
   --go-grpc_out=eventstore --go-grpc_opt=paths=source_relative \
-  '--go-grpc_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
-  '--go-grpc_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;orisun' \
+  '--go-grpc_opt=Madmin.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
+  '--go-grpc_opt=Meventstore.proto=github.com/oexza/orisun-client-go/eventstore;grpcapi' \
   protos/eventstore.proto protos/admin.proto
 ```
 

@@ -615,15 +615,18 @@ func (c *OrisunClient) handleSaveException(err error, operation string) error {
 	}
 
 	if st.Code() == codes.AlreadyExists {
-		// Extract version numbers from error description
+		// The status alone makes it a conflict. The positions are only details.
 		expected, actual, parseErr := ExtractVersionNumbers(st.Message())
-		if parseErr == nil {
-			return NewOptimisticConcurrencyExceptionWithCause(
-				st.Message(), expected, actual, err).
-				AddContext("operation", operation).
-				AddContext("expectedVersion", expected).
-				AddContext("actualVersion", actual)
+		if parseErr != nil {
+			expected, actual = -1, -1
 		}
+		conflict := NewOptimisticConcurrencyExceptionWithCause(st.Message(), expected, actual, err)
+		conflict.AddContext("operation", operation).
+			AddContext("expectedVersion", expected).
+			AddContext("actualVersion", actual).
+			AddContext("statusCode", st.Code().String()).
+			AddContext("statusDescription", st.Message())
+		return conflict
 	}
 
 	return NewOrisunExceptionWithCause("Failed to save events", err).
